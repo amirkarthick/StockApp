@@ -70,7 +70,7 @@ export const config = {
     .split(",")
     .map((symbol) => symbol.trim().toUpperCase())
     .filter((symbol) => /^[A-Z.]{1,10}$/.test(symbol)),
-  dailyCron: getString(process.env.DAILY_CRON, "0 8 * * 1-5"),
+  dailyCron: getString(process.env.DAILY_CRON, "0 8,13,18 * * 1-5"),
   scheduleTimeZone: getString(
     process.env.SCHEDULE_TIME_ZONE,
     "America/New_York",

@@ -46,9 +46,9 @@ The project is configured for Vercel Functions and Schedules:
 1. Import the GitHub repository into Vercel.
 2. Add a Neon Postgres database through the Vercel Marketplace and make its `DATABASE_URL` available to Production and Preview environments.
 3. Add `FINNHUB_API_KEY`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `APP_BASE_URL`, and `CRON_SECRET` as Vercel environment variables. Use the public HTTPS deployment URL for `APP_BASE_URL`, and use a sender on a verified Resend domain for subscribers. Do not use `onboarding@resend.dev` for a public mailing list.
-4. Deploy. `vercel.json` serves the Vite build from `dist`, routes `/api/*` to the Express function, and schedules the weekday briefing for 8:00 a.m. America/New_York.
+4. Deploy. `vercel.json` serves the Vite build from `dist`, routes `/api/*` to the Express function, and schedules weekday briefings for 8:00 a.m., 1:00 p.m., and 6:00 p.m. America/New_York.
 
-Vercel Hobby schedules can start within a 15-minute window. The scheduled endpoint requires the `CRON_SECRET` environment variable, and Vercel sends it as a bearer token. `DATABASE_URL` is required on Vercel; SQLite remains a local-development fallback. The function is configured for the Hobby plan's 300-second maximum duration, so monitor the first scheduled run and its delivery results.
+Vercel Hobby schedules can start within a 15-minute window. The scheduled endpoint requires the `CRON_SECRET` environment variable, and Vercel sends it as a bearer token. Later runs update the same day's briefing; email deliveries are deduplicated per subscriber and briefing date, so subscribers receive at most one email per day. `DATABASE_URL` is required on Vercel; SQLite remains a local-development fallback. The function is configured for the Hobby plan's 300-second maximum duration, so monitor the first scheduled run and its delivery results.
 
 ## Providers and coverage
 
