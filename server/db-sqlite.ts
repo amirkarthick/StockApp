@@ -1,0 +1,207 @@
+import Database from "better-sqlite3";
+import { chmodSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { config } from "./config.js";
+import type { DailyBriefing } from "./types.js";
+
+mkdirSync(dirname(config.databasePath), { recursive: true, mode: 0o700 });
+
+const database = new Database(config.databasePath);
+chmodSync(config.databasePath, 0o600);
+database.pragma("journal_mode = WAL");
+database.pragma("foreign_keys = ON");
+database.exec(`
+  CREATE TABLE IF NOT EXISTS briefings (
+    id INTEGER PRIMARY KEY,
+    date TEXT NOT NULL UNIQUE,
+    generated_at TEXT NOT NULL,
+    data_as_of TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS subscribers (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    active INTEGER NOT NULL DEFAULT 0,
+    verification_token_hash TEXT,
+    verification_expires_at TEXT,
+    unsubscribe_token_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    verified_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS deliveries (
+    id INTEGER PRIMARY KEY,
+    briefing_id INTEGER NOT NULL REFERENCES briefings(id),
+    subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
+    status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+    attempted_at TEXT NOT NULL,
+    sent_at TEXT,
+    error TEXT,
+    UNIQUE (briefing_id, subscriber_id)
+  );
+`);
+
+export async function saveBriefing(briefing: DailyBriefing): Promise<void> {
+  database
+    .prepare(
+      `INSERT INTO briefings (date, generated_at, data_as_of, payload_json)
+       VALUES (@date, @generatedAt, @dataAsOf, @payload)
+       ON CONFLICT(date) DO UPDATE SET
+         generated_at = excluded.generated_at,
+         data_as_of = excluded.data_as_of,
+         payload_json = excluded.payload_json`,
+    )
+    .run({
+      date: briefing.date,
+      generatedAt: briefing.generatedAt,
+      dataAsOf: briefing.dataAsOf,
+      payload: JSON.stringify(briefing),
+    });
+}
+
+export async function getLatestBriefing(): Promise<DailyBriefing | null> {
+  const row = database
+    .prepare("SELECT payload_json FROM briefings ORDER BY date DESC LIMIT 1")
+    .get() as { payload_json: string } | undefined;
+  return row ? (JSON.parse(row.payload_json) as DailyBriefing) : null;
+}
+
+export async function getBriefingId(date: string): Promise<number | undefined> {
+  const row = database
+    .prepare("SELECT id FROM briefings WHERE date = ?")
+    .get(date) as { id: number } | undefined;
+  return row?.id;
+}
+
+export async function findSubscriber(email: string): Promise<
+  | {
+      id: number;
+      email: string;
+      active: number;
+      unsubscribe_token_hash: string;
+    }
+  | undefined
+> {
+  return database
+    .prepare(
+      `SELECT id, email, active, unsubscribe_token_hash
+       FROM subscribers WHERE email = ?`,
+    )
+    .get(email) as
+    | {
+        id: number;
+        email: string;
+        active: number;
+        unsubscribe_token_hash: string;
+      }
+    | undefined;
+}
+
+export async function savePendingSubscriber(
+  email: string,
+  verificationTokenHash: string,
+  unsubscribeTokenHash: string,
+  expiresAt: string,
+): Promise<void> {
+  database
+    .prepare(
+      `INSERT INTO subscribers
+        (email, active, verification_token_hash, verification_expires_at,
+         unsubscribe_token_hash, created_at)
+       VALUES (?, 0, ?, ?, ?, ?)
+       ON CONFLICT(email) DO UPDATE SET
+         verification_token_hash = excluded.verification_token_hash,
+         verification_expires_at = excluded.verification_expires_at,
+         unsubscribe_token_hash = excluded.unsubscribe_token_hash
+       WHERE subscribers.active = 0`,
+    )
+    .run(
+      email,
+      verificationTokenHash,
+      expiresAt,
+      unsubscribeTokenHash,
+      new Date().toISOString(),
+    );
+}
+
+export async function activateSubscriber(tokenHash: string): Promise<boolean> {
+  const result = database
+    .prepare(
+      `UPDATE subscribers
+       SET active = 1, verification_token_hash = NULL,
+           verification_expires_at = NULL, verified_at = ?
+       WHERE verification_token_hash = ?
+         AND verification_expires_at > ?
+         AND active = 0`,
+    )
+    .run(new Date().toISOString(), tokenHash, new Date().toISOString());
+  return result.changes === 1;
+}
+
+export async function deactivateSubscriber(tokenHash: string): Promise<boolean> {
+  const result = database
+    .prepare(
+      `UPDATE subscribers
+       SET active = 0
+       WHERE unsubscribe_token_hash = ? AND active = 1`,
+    )
+    .run(tokenHash);
+  return result.changes === 1;
+}
+
+export async function getActiveSubscribers(): Promise<Array<{
+  id: number;
+  email: string;
+  unsubscribe_token_hash: string;
+}>> {
+  return database
+    .prepare(
+      `SELECT id, email, unsubscribe_token_hash
+       FROM subscribers WHERE active = 1 ORDER BY id`,
+    )
+    .all() as Array<{
+    id: number;
+    email: string;
+    unsubscribe_token_hash: string;
+  }>;
+}
+
+export async function beginDelivery(
+  briefingId: number,
+  subscriberId: number,
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const result = database
+    .prepare(
+      `INSERT INTO deliveries (briefing_id, subscriber_id, status, attempted_at)
+       VALUES (?, ?, 'sending', ?)
+       ON CONFLICT (briefing_id, subscriber_id) DO UPDATE SET
+         status = 'sending', attempted_at = excluded.attempted_at, error = NULL
+       WHERE deliveries.status = 'failed'
+          OR (deliveries.status = 'sending' AND deliveries.attempted_at < ?)`,
+    )
+    .run(briefingId, subscriberId, now, new Date(Date.now() - 30 * 60_000).toISOString());
+  return result.changes === 1;
+}
+
+export async function finishDelivery(
+  briefingId: number,
+  subscriberId: number,
+  error?: string,
+): Promise<void> {
+  database
+    .prepare(
+      `UPDATE deliveries
+       SET status = ?, attempted_at = ?, sent_at = ?, error = ?
+       WHERE briefing_id = ? AND subscriber_id = ?`,
+    )
+    .run(
+      error ? "failed" : "sent",
+      new Date().toISOString(),
+      error ? null : new Date().toISOString(),
+      error ?? null,
+      briefingId,
+      subscriberId,
+    );
+}

@@ -1,0 +1,208 @@
+import express, { type Request, type Response } from "express";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  activateSubscriber,
+  deactivateSubscriber,
+  findSubscriber,
+  getLatestBriefing,
+  savePendingSubscriber,
+} from "./db.js";
+import {
+  config,
+  isEmailConfigured,
+  isMarketConfigured,
+} from "./config.js";
+import { sendVerificationEmail } from "./mail.js";
+import { runDailyBriefing } from "./jobs.js";
+
+const app = express();
+app.disable("x-powered-by");
+if (process.env.VERCEL === "1") app.set("trust proxy", 1);
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(express.json({ limit: "16kb" }));
+app.use(express.urlencoded({ extended: false, limit: "16kb" }));
+
+const subscribeLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many subscription requests. Try again later." },
+});
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function safeEqual(left: string, right: string): boolean {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  return (
+    leftBuffer.length === rightBuffer.length &&
+    timingSafeEqual(leftBuffer, rightBuffer)
+  );
+}
+
+function htmlPage(title: string, message: string): string {
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><body style="font:16px system-ui;max-width:600px;margin:12vh auto;padding:24px;color:#24342b"><h1>${title}</h1><p>${message}</p><p><a href="${config.appBaseUrl}">Return to Marketbrief</a></p></body></html>`;
+}
+
+app.get("/api/status", async (_request, response) => {
+  const latest = await getLatestBriefing();
+  response.json({
+    marketProviderConfigured: isMarketConfigured,
+    emailProviderConfigured: isEmailConfigured,
+    schedule: `${config.dailyCron} (${config.scheduleTimeZone})`,
+    lastGeneratedAt: latest?.generatedAt ?? null,
+  });
+});
+
+app.get("/api/briefings/latest", async (_request, response) => {
+  response.json({ briefing: await getLatestBriefing() });
+});
+
+app.post("/api/subscriptions", subscribeLimiter, async (request, response) => {
+  const email =
+    typeof request.body?.email === "string"
+      ? request.body.email.trim().toLowerCase()
+      : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    response.status(400).json({ error: "Enter a valid email address." });
+    return;
+  }
+  if (!isEmailConfigured) {
+    response.status(503).json({
+      error:
+        "Email delivery is not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL to the server .env file.",
+    });
+    return;
+  }
+
+  const existing = await findSubscriber(email);
+  if (existing?.active) {
+    response.json({ message: "This address is already subscribed." });
+    return;
+  }
+
+  const verificationToken = randomBytes(32).toString("hex");
+  const unsubscribeToken = randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  await savePendingSubscriber(
+    email,
+    hashToken(verificationToken),
+    hashToken(unsubscribeToken),
+    expiresAt,
+  );
+  try {
+    await sendVerificationEmail(email, verificationToken);
+    response.status(202).json({
+      message: "Check your inbox to confirm your daily briefing subscription.",
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not send verification email.";
+    response.status(502).json({ error: message });
+  }
+});
+
+app.get("/api/subscriptions/verify", async (request, response) => {
+  const token =
+    typeof request.query.token === "string" ? request.query.token : "";
+  if (
+    !/^[a-f0-9]{64}$/.test(token) ||
+    !(await activateSubscriber(hashToken(token)))
+  ) {
+    response
+      .status(400)
+      .type("html")
+      .send(htmlPage("Link expired", "Request a new subscription confirmation."));
+    return;
+  }
+  response
+    .type("html")
+    .send(
+      htmlPage(
+        "Subscription confirmed",
+        "You are subscribed to one weekday Marketbrief email. You can unsubscribe using the link in any briefing.",
+      ),
+    );
+});
+
+app.get("/api/subscriptions/unsubscribe", (request, response) => {
+  const token =
+    typeof request.query.token === "string" ? request.query.token : "";
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    response.status(400).type("html").send(htmlPage("Invalid link", "This link is invalid."));
+    return;
+  }
+  response.type("html").send(`<!doctype html>
+    <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    <title>Unsubscribe</title><body style="font:16px system-ui;max-width:600px;margin:12vh auto;padding:24px;color:#24342b">
+      <h1>Unsubscribe from Marketbrief?</h1>
+      <p>Confirm below to stop daily briefing emails.</p>
+      <form method="post" action="/api/subscriptions/unsubscribe">
+        <input type="hidden" name="token" value="${token}">
+        <button style="padding:12px 18px">Confirm unsubscribe</button>
+      </form>
+    </body></html>`);
+});
+
+app.post("/api/subscriptions/unsubscribe", async (request, response) => {
+  const token = typeof request.body?.token === "string" ? request.body.token : "";
+  if (
+    !/^[a-f0-9]{64}$/.test(token) ||
+    !(await deactivateSubscriber(token))
+  ) {
+    response
+      .status(400)
+      .type("html")
+      .send(htmlPage("Link expired", "This address is already unsubscribed or the link is invalid."));
+    return;
+  }
+  response
+    .type("html")
+    .send(htmlPage("Unsubscribed", "You will no longer receive daily Marketbrief emails."));
+});
+
+app.get("/api/cron/daily", async (request, response) => {
+  const authorization = request.get("authorization") ?? "";
+  const suppliedKey = authorization.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length)
+    : "";
+  if (!config.cronSecret || !safeEqual(suppliedKey, config.cronSecret)) {
+    response.status(404).json({ error: "Not found." });
+    return;
+  }
+  try {
+    response.json(await runDailyBriefing());
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Scheduled briefing failed.";
+    console.error(`Scheduled briefing run failed: ${message}`);
+    response.status(502).json({ error: message });
+  }
+});
+
+app.post("/api/admin/run", async (request: Request, response: Response) => {
+  const authorization = request.get("authorization") ?? "";
+  const suppliedKey = authorization.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length)
+    : "";
+  if (!config.adminApiKey || !safeEqual(suppliedKey, config.adminApiKey)) {
+    response.status(404).json({ error: "Not found." });
+    return;
+  }
+  try {
+    const result = await runDailyBriefing();
+    response.json(result);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Daily briefing run failed.";
+    console.error(`Manual briefing run failed: ${message}`);
+    response.status(502).json({ error: message });
+  }
+});
+
+export default app;

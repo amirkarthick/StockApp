@@ -1,0 +1,208 @@
+import { neon } from "@neondatabase/serverless";
+import { config } from "./config.js";
+import type { DailyBriefing } from "./types.js";
+
+if (!config.databaseUrl) {
+  throw new Error("DATABASE_URL is required for the Neon database.");
+}
+
+const sql = neon(config.databaseUrl);
+let schemaPromise: Promise<void> | undefined;
+
+async function ensureSchema(): Promise<void> {
+  schemaPromise ??= (async () => {
+    await sql`
+      CREATE TABLE IF NOT EXISTS briefings (
+        id SERIAL PRIMARY KEY,
+        date TEXT NOT NULL UNIQUE,
+        generated_at TEXT NOT NULL,
+        data_as_of TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS subscribers (
+        id SERIAL PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        active INTEGER NOT NULL DEFAULT 0,
+        verification_token_hash TEXT,
+        verification_expires_at TEXT,
+        unsubscribe_token_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        verified_at TEXT
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS deliveries (
+        id SERIAL PRIMARY KEY,
+        briefing_id INTEGER NOT NULL REFERENCES briefings(id),
+        subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
+        status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+        attempted_at TEXT NOT NULL,
+        sent_at TEXT,
+        error TEXT,
+        UNIQUE (briefing_id, subscriber_id)
+      )
+    `;
+  })();
+  try {
+    await schemaPromise;
+  } catch (error) {
+    schemaPromise = undefined;
+    throw error;
+  }
+}
+
+export async function saveBriefing(briefing: DailyBriefing): Promise<void> {
+  await ensureSchema();
+  await sql`
+    INSERT INTO briefings (date, generated_at, data_as_of, payload_json)
+    VALUES (${briefing.date}, ${briefing.generatedAt}, ${briefing.dataAsOf}, ${JSON.stringify(briefing)})
+    ON CONFLICT (date) DO UPDATE SET
+      generated_at = EXCLUDED.generated_at,
+      data_as_of = EXCLUDED.data_as_of,
+      payload_json = EXCLUDED.payload_json
+  `;
+}
+
+export async function getLatestBriefing(): Promise<DailyBriefing | null> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT payload_json FROM briefings ORDER BY date DESC LIMIT 1
+  `;
+  const payload = rows[0]?.payload_json;
+  return typeof payload === "string" ? (JSON.parse(payload) as DailyBriefing) : null;
+}
+
+export async function getBriefingId(date: string): Promise<number | undefined> {
+  await ensureSchema();
+  const rows = await sql`SELECT id FROM briefings WHERE date = ${date}`;
+  return rows[0] ? Number(rows[0].id) : undefined;
+}
+
+export async function findSubscriber(email: string): Promise<
+  | {
+      id: number;
+      email: string;
+      active: number;
+      unsubscribe_token_hash: string;
+    }
+  | undefined
+> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT id, email, active, unsubscribe_token_hash
+    FROM subscribers WHERE email = ${email}
+  `;
+  const row = rows[0];
+  return row
+    ? {
+        id: Number(row.id),
+        email: String(row.email),
+        active: Number(row.active),
+        unsubscribe_token_hash: String(row.unsubscribe_token_hash),
+      }
+    : undefined;
+}
+
+export async function savePendingSubscriber(
+  email: string,
+  verificationTokenHash: string,
+  unsubscribeTokenHash: string,
+  expiresAt: string,
+): Promise<void> {
+  await ensureSchema();
+  await sql`
+    INSERT INTO subscribers
+      (email, active, verification_token_hash, verification_expires_at,
+       unsubscribe_token_hash, created_at)
+    VALUES
+      (${email}, 0, ${verificationTokenHash}, ${expiresAt},
+       ${unsubscribeTokenHash}, ${new Date().toISOString()})
+    ON CONFLICT (email) DO UPDATE SET
+      verification_token_hash = EXCLUDED.verification_token_hash,
+      verification_expires_at = EXCLUDED.verification_expires_at,
+      unsubscribe_token_hash = EXCLUDED.unsubscribe_token_hash
+    WHERE subscribers.active = 0
+  `;
+}
+
+export async function activateSubscriber(tokenHash: string): Promise<boolean> {
+  await ensureSchema();
+  const rows = await sql`
+    UPDATE subscribers
+    SET active = 1, verification_token_hash = NULL,
+        verification_expires_at = NULL, verified_at = ${new Date().toISOString()}
+    WHERE verification_token_hash = ${tokenHash}
+      AND verification_expires_at > ${new Date().toISOString()}
+      AND active = 0
+    RETURNING id
+  `;
+  return rows.length === 1;
+}
+
+export async function deactivateSubscriber(tokenHash: string): Promise<boolean> {
+  await ensureSchema();
+  const rows = await sql`
+    UPDATE subscribers
+    SET active = 0
+    WHERE unsubscribe_token_hash = ${tokenHash} AND active = 1
+    RETURNING id
+  `;
+  return rows.length === 1;
+}
+
+export async function getActiveSubscribers(): Promise<
+  Array<{
+    id: number;
+    email: string;
+    unsubscribe_token_hash: string;
+  }>
+> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT id, email, unsubscribe_token_hash
+    FROM subscribers WHERE active = 1 ORDER BY id
+  `;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    email: String(row.email),
+    unsubscribe_token_hash: String(row.unsubscribe_token_hash),
+  }));
+}
+
+export async function beginDelivery(
+  briefingId: number,
+  subscriberId: number,
+): Promise<boolean> {
+  await ensureSchema();
+  const now = new Date().toISOString();
+  const staleAt = new Date(Date.now() - 30 * 60_000).toISOString();
+  const rows = await sql`
+    INSERT INTO deliveries (briefing_id, subscriber_id, status, attempted_at)
+    VALUES (${briefingId}, ${subscriberId}, 'sending', ${now})
+    ON CONFLICT (briefing_id, subscriber_id) DO UPDATE SET
+      status = 'sending', attempted_at = EXCLUDED.attempted_at, error = NULL
+    WHERE deliveries.status = 'failed'
+       OR (deliveries.status = 'sending' AND deliveries.attempted_at < ${staleAt})
+    RETURNING id
+  `;
+  return rows.length === 1;
+}
+
+export async function finishDelivery(
+  briefingId: number,
+  subscriberId: number,
+  error?: string,
+): Promise<void> {
+  await ensureSchema();
+  const now = new Date().toISOString();
+  await sql`
+    UPDATE deliveries
+    SET status = ${error ? "failed" : "sent"},
+        attempted_at = ${now},
+        sent_at = ${error ? null : now},
+        error = ${error ?? null}
+    WHERE briefing_id = ${briefingId} AND subscriber_id = ${subscriberId}
+  `;
+}

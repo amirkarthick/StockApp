@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+const databaseDirectory = mkdtempSync(join(tmpdir(), "marketbrief-db-test-"));
+process.env.DATABASE_PATH = join(databaseDirectory, "marketbrief.sqlite");
+process.env.DATABASE_URL = "";
+delete process.env.VERCEL;
+
+const database = await import("./db.js");
+
+after(() => {
+  rmSync(databaseDirectory, { recursive: true, force: true });
+});
+
+test("persists briefings and subscription delivery state", async () => {
+  const briefing = {
+    date: "2026-12-24",
+    generatedAt: "2026-12-24T20:00:00.000Z",
+    dataAsOf: "2026-12-24T19:59:00.000Z",
+    sourceCoverage: "Test source coverage",
+    marketSummary: "Test market summary",
+    benchmarks: [],
+    picks: [],
+    warnings: [],
+  };
+  await database.saveBriefing(briefing);
+  assert.deepEqual(await database.getLatestBriefing(), briefing);
+
+  await database.savePendingSubscriber(
+    "subscriber@example.com",
+    "verification-hash",
+    "unsubscribe-hash",
+    new Date(Date.now() + 60_000).toISOString(),
+  );
+  const pending = await database.findSubscriber("subscriber@example.com");
+  assert.equal(pending?.active, 0);
+  assert.equal(await database.activateSubscriber("verification-hash"), true);
+
+  const active = await database.getActiveSubscribers();
+  assert.equal(active.length, 1);
+  const subscriber = active[0];
+  assert.ok(subscriber);
+  assert.equal(subscriber.id, pending?.id);
+
+  const briefingId = await database.getBriefingId(briefing.date);
+  assert.ok(briefingId);
+  assert.equal(await database.beginDelivery(briefingId, subscriber.id), true);
+  await database.finishDelivery(briefingId, subscriber.id);
+  assert.equal(await database.beginDelivery(briefingId, subscriber.id), false);
+
+  assert.equal(await database.deactivateSubscriber("unsubscribe-hash"), true);
+  assert.equal((await database.getActiveSubscribers()).length, 0);
+});
