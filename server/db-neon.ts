@@ -11,39 +11,42 @@ let schemaPromise: Promise<void> | undefined;
 
 async function ensureSchema(): Promise<void> {
   schemaPromise ??= (async () => {
-    await sql`
-      CREATE TABLE IF NOT EXISTS briefings (
-        id SERIAL PRIMARY KEY,
-        date TEXT NOT NULL UNIQUE,
-        generated_at TEXT NOT NULL,
-        data_as_of TEXT NOT NULL,
-        payload_json TEXT NOT NULL
-      )
-    `;
-    await sql`
-      CREATE TABLE IF NOT EXISTS subscribers (
-        id SERIAL PRIMARY KEY,
-        email TEXT NOT NULL UNIQUE,
-        active INTEGER NOT NULL DEFAULT 0,
-        verification_token_hash TEXT,
-        verification_expires_at TEXT,
-        unsubscribe_token_hash TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        verified_at TEXT
-      )
-    `;
-    await sql`
-      CREATE TABLE IF NOT EXISTS deliveries (
-        id SERIAL PRIMARY KEY,
-        briefing_id INTEGER NOT NULL REFERENCES briefings(id),
-        subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
-        status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
-        attempted_at TEXT NOT NULL,
-        sent_at TEXT,
-        error TEXT,
-        UNIQUE (briefing_id, subscriber_id)
-      )
-    `;
+    await sql.transaction((tx) => [
+      tx`SELECT pg_advisory_xact_lock(hashtext('marketbrief.schema.v1'))`,
+      tx`
+        CREATE TABLE IF NOT EXISTS briefings (
+          id SERIAL PRIMARY KEY,
+          date TEXT NOT NULL UNIQUE,
+          generated_at TEXT NOT NULL,
+          data_as_of TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        )
+      `,
+      tx`
+        CREATE TABLE IF NOT EXISTS subscribers (
+          id SERIAL PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          active INTEGER NOT NULL DEFAULT 0,
+          verification_token_hash TEXT,
+          verification_expires_at TEXT,
+          unsubscribe_token_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          verified_at TEXT
+        )
+      `,
+      tx`
+        CREATE TABLE IF NOT EXISTS deliveries (
+          id SERIAL PRIMARY KEY,
+          briefing_id INTEGER NOT NULL REFERENCES briefings(id),
+          subscriber_id INTEGER NOT NULL REFERENCES subscribers(id),
+          status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+          attempted_at TEXT NOT NULL,
+          sent_at TEXT,
+          error TEXT,
+          UNIQUE (briefing_id, subscriber_id)
+        )
+      `,
+    ]);
   })();
   try {
     await schemaPromise;
