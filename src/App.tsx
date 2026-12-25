@@ -38,11 +38,6 @@ const navItems: { id: Page; label: string; icon: ReactNode }[] = [
     icon: <Icon name="grid" />,
   },
   {
-    id: "watchlist",
-    label: "My watchlist",
-    icon: <Icon name="bookmark" />,
-  },
-  {
     id: "methodology",
     label: "Methodology",
     icon: <Icon name="compass" />,
