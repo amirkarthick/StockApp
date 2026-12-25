@@ -1,5 +1,10 @@
 import { Resend } from "resend";
-import { config, isEmailConfigured } from "./config.js";
+import {
+  config,
+  isBrevoConfigured,
+  isEmailConfigured,
+  isResendConfigured,
+} from "./config.js";
 import { getCompanyName } from "./company-names.js";
 import { formatScheduleLabel } from "./methodology.js";
 import type { DailyBriefing } from "./types.js";
@@ -7,9 +12,9 @@ import type { DailyBriefing } from "./types.js";
 let resendClient: Resend | undefined;
 
 function getResend(): Resend {
-  if (!isEmailConfigured) {
+  if (!isResendConfigured) {
     throw new Error(
-      "Email is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL in .env.",
+      "Resend is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL in .env.",
     );
   }
   resendClient ??= new Resend(config.resendApiKey);
@@ -38,6 +43,49 @@ function safeLink(value: string): string | null {
   }
 }
 
+async function sendWithBrevo({
+  to,
+  subject,
+  html,
+  text,
+}: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<void> {
+  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      "api-key": config.brevoApiKey,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      sender: {
+        name: config.brevoFromName,
+        email: config.brevoFromEmail,
+      },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+      textContent: text,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const data = (await response.json()) as { message?: string };
+      if (data?.message) detail = data.message;
+    } catch {
+      // Keep HTTP status fallback
+    }
+    throw new Error(`Brevo rejected email: ${detail}`);
+  }
+}
+
 async function sendEmail({
   to,
   subject,
@@ -49,6 +97,15 @@ async function sendEmail({
   html: string;
   text: string;
 }): Promise<void> {
+  if (!isEmailConfigured) {
+    throw new Error(
+      "Email is not configured. Set BREVO_API_KEY and BREVO_FROM_EMAIL (or RESEND_API_KEY and RESEND_FROM_EMAIL).",
+    );
+  }
+  if (isBrevoConfigured) {
+    await sendWithBrevo({ to, subject, html, text });
+    return;
+  }
   const response = await getResend().emails.send({
     from: config.resendFromEmail,
     to,

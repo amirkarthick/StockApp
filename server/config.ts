@@ -54,6 +54,9 @@ export const config = {
     process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",
   ),
   finnhubApiKey: process.env.FINNHUB_API_KEY?.trim() ?? "",
+  brevoApiKey: process.env.BREVO_API_KEY?.trim() ?? "",
+  brevoFromEmail: process.env.BREVO_FROM_EMAIL?.trim() ?? "",
+  brevoFromName: getString(process.env.BREVO_FROM_NAME, "Marketbrief"),
   resendApiKey: process.env.RESEND_API_KEY?.trim() ?? "",
   resendFromEmail: process.env.RESEND_FROM_EMAIL?.trim() ?? "",
   databaseUrl: process.env.DATABASE_URL?.trim() ?? "",
@@ -81,5 +84,8 @@ export const config = {
 };
 
 export const isMarketConfigured = config.finnhubApiKey.length > 0;
-export const isEmailConfigured =
+export const isBrevoConfigured =
+  config.brevoApiKey.length > 0 && config.brevoFromEmail.length > 0;
+export const isResendConfigured =
   config.resendApiKey.length > 0 && config.resendFromEmail.length > 0;
+export const isEmailConfigured = isBrevoConfigured || isResendConfigured;

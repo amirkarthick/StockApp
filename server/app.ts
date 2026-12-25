@@ -103,7 +103,7 @@ app.post("/api/subscriptions", subscribeLimiter, async (request, response) => {
   if (!isEmailConfigured) {
     response.status(503).json({
       error:
-        "Email delivery is not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL to the server .env file.",
+        "Email delivery is not configured. Add BREVO_API_KEY and BREVO_FROM_EMAIL (or RESEND_API_KEY and RESEND_FROM_EMAIL) to the server environment.",
     });
     return;
   }
