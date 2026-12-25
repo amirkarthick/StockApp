@@ -516,6 +516,18 @@ h1 {
   font: 700 15px var(--serif);
 }
 
+.stock-identity-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.stock-identity-heading .company-name {
+  color: #68766d;
+  font-size: 12px;
+}
+
 .stock-identity span,
 .stock-price span {
   color: #89948c;

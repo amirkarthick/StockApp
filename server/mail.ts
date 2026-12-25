@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { config, isEmailConfigured } from "./config.js";
+import { getCompanyName } from "./company-names.js";
 import type { DailyBriefing } from "./types.js";
 
 let resendClient: Resend | undefined;
@@ -86,6 +87,8 @@ export async function sendDailyBriefingEmail(
   const unsubscribeUrl = `${config.appBaseUrl}/api/subscriptions/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
   const renderedPicks = briefing.picks
     .map((pick) => {
+      const companyName = getCompanyName(pick.ticker);
+      const companyLabel = companyName ? ` · ${escapeHtml(companyName)}` : "";
       const links = pick.articles
         .map((article) => {
           const url = safeLink(article.url);
@@ -97,7 +100,9 @@ export async function sendDailyBriefingEmail(
         .join("");
       return `
         <section style="padding:18px 0;border-bottom:1px solid #e6ebe6">
-          <h2 style="margin:0 0 8px;font-size:18px">${pick.rank}. ${escapeHtml(pick.ticker)} · $${pick.price.toFixed(2)}</h2>
+          <h2 style="margin:0 0 8px;font-size:18px">
+            ${pick.rank}. ${escapeHtml(pick.ticker)}${companyLabel} · $${pick.price.toFixed(2)}
+          </h2>
           <p style="margin:0 0 8px;color:#56645b">Signal score ${pick.score}/100 (not a probability) · As of ${escapeHtml(pick.priceAsOf)}</p>
           <strong>Why it ranked</strong>
           <ul>${pick.reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>
@@ -109,10 +114,11 @@ export async function sendDailyBriefingEmail(
     .join("");
 
   const plainPicks = briefing.picks
-    .map(
-      (pick) =>
-        `${pick.rank}. ${pick.ticker} ($${pick.price.toFixed(2)}) — score ${pick.score}/100\n${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`,
-    )
+    .map((pick) => {
+      const companyName = getCompanyName(pick.ticker);
+      const companyLabel = companyName ? ` — ${companyName}` : "";
+      return `${pick.rank}. ${pick.ticker}${companyLabel} ($${pick.price.toFixed(2)}) — score ${pick.score}/100\n${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`;
+    })
     .join("\n\n");
   const subject = `Marketbrief: ${briefing.picks.length} stock research ideas for ${briefing.date}`;
 

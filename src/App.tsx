@@ -4,6 +4,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { getCompanyName } from "../server/company-names.js";
 import type { DailyBriefing, StockPick } from "../server/types.js";
 
 type Page = "overview" | "watchlist" | "methodology";
@@ -660,12 +661,17 @@ function benchmarkValue(
 }
 
 function StockPickCard({ pick }: { pick: StockPick }) {
+  const companyName = getCompanyName(pick.ticker);
+
   return (
     <article className="stock-pick-card">
       <div className="stock-pick-header">
         <div className="stock-rank">#{pick.rank}</div>
         <div className="stock-identity">
-          <strong>{pick.ticker}</strong>
+          <div className="stock-identity-heading">
+            <strong>{pick.ticker}</strong>
+            {companyName && <span className="company-name">{companyName}</span>}
+          </div>
           <span>
             U.S.-listed stock · Quote {new Date(pick.priceAsOf).toLocaleString()}
           </span>
