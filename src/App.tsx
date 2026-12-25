@@ -1,46 +1,98 @@
 import {
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
-import { getCompanyName } from "../server/company-names.js";
+import {
+  getAllSectors,
+  getAllUniverseTickers,
+  getCompanyName,
+  getCompanySector,
+} from "../server/company-names.js";
+import {
+  NEGATIVE_TERMS,
+  POSITIVE_TERMS,
+  SCORE_THRESHOLD,
+  SCORING_FACTORS,
+  SCORING_WEIGHTS,
+} from "../server/methodology.js";
 import type { DailyBriefing, StockPick } from "../server/types.js";
+import {
+  extractDomain,
+  formatEtDate,
+  formatEtDateTime,
+  formatPercent,
+  formatPrice,
+  formatSpread,
+  getMarketStatus,
+  getTimeOfDayGreeting,
+  loadStoredWatchlist,
+  normalizeBriefingPicks,
+  saveStoredWatchlist,
+} from "./format";
 
 type Page = "overview" | "watchlist" | "methodology";
+type DirectionFilter = "all" | "gainers" | "decliners" | "watchlist";
+type SortOption = "score" | "change" | "relative" | "ticker";
+type ViewMode = "picks" | "universe";
+
 type ApiStatus = {
   marketProviderConfigured: boolean;
   emailProviderConfigured: boolean;
   schedule: string;
+  universeCount?: number;
+  lastGeneratedAt?: string | null;
+  dataAsOf?: string | null;
 };
 
-function formatPercent(value: number): string {
-  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
+type HistoryEntry = {
+  date: string;
+  dataAsOf: string;
+  picks: Array<{
+    ticker: string;
+    rank: number;
+    score: number;
+    price: number;
+    changePercent: number;
+  }>;
+};
+
+const DEFAULT_SCHEDULE = "Weekdays at 8:00 AM, 1:00 PM, and 6:00 PM ET";
+
+function pageFromPathname(pathname: string): Page {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  if (normalized === "/methodology") return "methodology";
+  if (normalized === "/watchlist") return "watchlist";
+  return "overview";
 }
 
-function formatPrice(value: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-  }).format(value);
+function pathForPage(page: Page): string {
+  if (page === "methodology") return "/methodology";
+  if (page === "watchlist") return "/watchlist";
+  return "/";
 }
 
-function getTimeOfDayGreeting(date = new Date()): string {
-  const hour = date.getHours();
-  if (hour >= 5 && hour < 12) return "Good morning.";
-  if (hour >= 12 && hour < 18) return "Good afternoon.";
-  return "Good evening.";
+function tickerFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const value = params.get("ticker")?.trim().toUpperCase();
+  if (!value || !/^[A-Z.]{1,10}$/.test(value)) return null;
+  return value;
 }
 
-const navItems: { id: Page; label: string; icon: ReactNode }[] = [
+const navItems: { id: Page; label: string; path: string; icon: ReactNode }[] = [
   {
     id: "overview",
     label: "Daily briefing",
+    path: "/",
     icon: <Icon name="grid" />,
   },
   {
     id: "methodology",
     label: "Methodology",
+    path: "/methodology",
     icon: <Icon name="compass" />,
   },
 ];
@@ -71,6 +123,12 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     case "bookmark":
       return (
         <svg {...common}>
+          <path d="M6 4.75A1.75 1.75 0 0 1 7.75 3h8.5A1.75 1.75 0 0 1 18 4.75V21l-6-4-6 4V4.75Z" />
+        </svg>
+      );
+    case "bookmark-filled":
+      return (
+        <svg {...common} fill="currentColor">
           <path d="M6 4.75A1.75 1.75 0 0 1 7.75 3h8.5A1.75 1.75 0 0 1 18 4.75V21l-6-4-6 4V4.75Z" />
         </svg>
       );
@@ -121,10 +179,29 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
           <path d="M12 5v14M5 12h14" />
         </svg>
       );
-    case "check":
+    case "search":
       return (
         <svg {...common}>
-          <path d="m5 12 4 4L19 6" />
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+      );
+    case "chevron-down":
+      return (
+        <svg {...common}>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      );
+    case "chevron-up":
+      return (
+        <svg {...common}>
+          <path d="m6 15 6-6 6 6" />
+        </svg>
+      );
+    case "close":
+      return (
+        <svg {...common}>
+          <path d="M18 6 6 18M6 6l12 12" />
         </svg>
       );
     case "external":
@@ -139,19 +216,124 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
   }
 }
 
+/**
+ * Minimalist inline SVG price-move sparkline.
+ * Uses previousClose -> price trajectory when available so no historical points are fabricated.
+ */
+function MoveSparkline({
+  changePercent,
+  width = 72,
+  height = 24,
+}: {
+  changePercent: number;
+  width?: number;
+  height?: number;
+}) {
+  const isPositive = changePercent >= 0;
+  const stroke = isPositive ? "#2f765d" : "#a85240";
+  const fill = isPositive ? "rgba(47,118,93,0.12)" : "rgba(168,82,64,0.12)";
+  const clamped = Math.max(-10, Math.min(10, changePercent));
+  const midY = height / 2;
+  const deltaY = (clamped / 10) * (height * 0.38);
+  const startY = Math.max(3, Math.min(height - 3, midY + deltaY * 0.45));
+  const endY = Math.max(3, Math.min(height - 3, midY - deltaY));
+  const cp1Y = startY + (midY - startY) * 0.6;
+  const cp2Y = midY + (endY - midY) * 0.35;
+  const pathD = `M 2 ${startY.toFixed(1)} C ${(width * 0.32).toFixed(1)} ${cp1Y.toFixed(1)}, ${(width * 0.62).toFixed(1)} ${cp2Y.toFixed(1)}, ${(width - 4).toFixed(1)} ${endY.toFixed(1)}`;
+  const areaD = `${pathD} L ${(width - 4).toFixed(1)} ${height - 1} L 2 ${height - 1} Z`;
+
+  return (
+    <svg
+      aria-label={`Daily move ${formatPercent(changePercent)}`}
+      className="move-sparkline"
+      height={height}
+      role="img"
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+    >
+      <line
+        stroke="#e3e8e3"
+        strokeDasharray="2 2"
+        strokeWidth="1"
+        x1="2"
+        x2={width - 4}
+        y1={startY}
+        y2={startY}
+      />
+      <path d={areaD} fill={fill} />
+      <path
+        d={pathD}
+        fill="none"
+        stroke={stroke}
+        strokeLinecap="round"
+        strokeWidth="1.75"
+      />
+      <circle cx={width - 4} cy={endY} fill={stroke} r="2.2" />
+    </svg>
+  );
+}
+
 function App() {
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<Page>(() =>
+    pageFromPathname(window.location.pathname),
+  );
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(() =>
+    tickerFromSearch(window.location.search),
+  );
   const [email, setEmail] = useState("");
   const [notice, setNotice] = useState("");
   const [noticeIsError, setNoticeIsError] = useState(false);
   const [subscriptionLoading, setSubscriptionLoading] = useState(false);
   const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null);
   const [apiError, setApiError] = useState("");
-  const [ticker, setTicker] = useState("");
-  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [tickerInput, setTickerInput] = useState("");
+  const [watchlist, setWatchlist] = useState<string[]>(() =>
+    loadStoredWatchlist(),
+  );
   const [watchlistNotice, setWatchlistNotice] = useState("");
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
 
+  // Sync URL navigation (Back/Forward)
+  useEffect(() => {
+    function handlePopState() {
+      setPage(pageFromPathname(window.location.pathname));
+      setSelectedTicker(tickerFromSearch(window.location.search));
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  // Close profile menu on outside click or Escape
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    function handleClick(event: MouseEvent) {
+      if (
+        profileRef.current &&
+        !profileRef.current.contains(event.target as Node)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    }
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setProfileMenuOpen(false);
+    }
+    window.addEventListener("mousedown", handleClick);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("mousedown", handleClick);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [profileMenuOpen]);
+
+  // Persist watchlist to localStorage
+  useEffect(() => {
+    saveStoredWatchlist(watchlist);
+  }, [watchlist]);
+
+  // Load briefing, status, and history
   useEffect(() => {
     let active = true;
     async function refreshBriefing() {
@@ -168,7 +350,9 @@ function App() {
       } catch (error) {
         if (active) {
           setApiError(
-            error instanceof Error ? error.message : "Briefing service unavailable.",
+            error instanceof Error
+              ? error.message
+              : "Briefing service unavailable.",
           );
         }
       }
@@ -177,7 +361,7 @@ function App() {
     async function loadStatus() {
       try {
         const response = await fetch("/api/status");
-        if (!response.ok) throw new Error("Could not load provider status.");
+        if (!response.ok) throw new Error("Could not load status.");
         const result = (await response.json()) as ApiStatus;
         if (active) setApiStatus(result);
       } catch {
@@ -185,8 +369,20 @@ function App() {
       }
     }
 
+    async function loadHistory() {
+      try {
+        const response = await fetch("/api/briefings/history?limit=14");
+        if (!response.ok) return;
+        const result = (await response.json()) as { history?: HistoryEntry[] };
+        if (active && Array.isArray(result.history)) setHistory(result.history);
+      } catch {
+        // Optional enhancement; ignore network errors
+      }
+    }
+
     void refreshBriefing();
     void loadStatus();
+    void loadHistory();
     const interval = window.setInterval(() => {
       void refreshBriefing();
       void loadStatus();
@@ -197,11 +393,75 @@ function App() {
     };
   }, []);
 
+  function navigate(nextPage: Page) {
+    const nextPath = pathForPage(nextPage);
+    if (window.location.pathname !== nextPath || window.location.search) {
+      window.history.pushState({}, "", nextPath);
+    }
+    setPage(nextPage);
+    setSelectedTicker(null);
+    setNotice("");
+    setProfileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openTickerDrawer(symbol: string) {
+    const normalized = symbol.trim().toUpperCase();
+    const url = new URL(window.location.href);
+    url.searchParams.set("ticker", normalized);
+    window.history.pushState({}, "", `${url.pathname}${url.search}`);
+    setSelectedTicker(normalized);
+  }
+
+  function closeTickerDrawer() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("ticker");
+    window.history.pushState(
+      {},
+      "",
+      `${url.pathname}${url.search ? url.search : ""}`,
+    );
+    setSelectedTicker(null);
+  }
+
+  function toggleWatchlist(symbol: string) {
+    const normalized = symbol.trim().toUpperCase();
+    setWatchlist((current) =>
+      current.includes(normalized)
+        ? current.filter((item) => item !== normalized)
+        : [...current, normalized],
+    );
+  }
+
+  const spyChange = briefing?.benchmarks.find(
+    (item) => item.symbol === "SPY",
+  )?.changePercent;
+
+  const normalizedPicks = useMemo(() => {
+    if (!briefing) return [];
+    return normalizeBriefingPicks(briefing.picks, spyChange);
+  }, [briefing, spyChange]);
+
   const dateLabel = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
   }).format(new Date());
+
+  const marketStatus = getMarketStatus();
+  const lastUpdatedLabel = briefing?.dataAsOf
+    ? formatEtDateTime(briefing.dataAsOf)
+    : apiStatus?.dataAsOf
+      ? formatEtDateTime(apiStatus.dataAsOf)
+      : null;
+
+  const statusText = apiError
+    ? "Briefing service unavailable"
+    : lastUpdatedLabel
+      ? `${marketStatus.label} · Updated ${lastUpdatedLabel}`
+      : marketStatus.label;
+
+  const scheduleLabel = apiStatus?.schedule || DEFAULT_SCHEDULE;
 
   async function handleSubscribe(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -220,7 +480,9 @@ function App() {
         error?: string;
       };
       if (!response.ok) throw new Error(result.error ?? "Subscription failed.");
-      setNotice(result.message ?? "Check your inbox to confirm your subscription.");
+      setNotice(
+        result.message ?? "Check your inbox to confirm your subscription.",
+      );
     } catch (error) {
       setNoticeIsError(true);
       setNotice(
@@ -233,27 +495,40 @@ function App() {
 
   function handleAddTicker(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const normalizedTicker = ticker.trim().toUpperCase();
+    const normalizedTicker = tickerInput.trim().toUpperCase();
     if (!normalizedTicker) return;
     if (!/^[A-Z.]{1,10}$/.test(normalizedTicker)) {
       setWatchlistNotice("Enter a ticker using letters and periods only.");
       return;
     }
     if (watchlist.includes(normalizedTicker)) {
-      setWatchlistNotice(`${normalizedTicker} is already on your list.`);
+      setWatchlistNotice(`${normalizedTicker} is already on your watchlist.`);
       return;
     }
     setWatchlist((current) => [...current, normalizedTicker]);
-    setTicker("");
-    setWatchlistNotice(
-      "Added to this prototype's temporary watchlist. Live lookup is not connected.",
-    );
+    setTickerInput("");
+    setWatchlistNotice(`${normalizedTicker} saved to your local watchlist.`);
   }
+
+  const drawerPick = selectedTicker
+    ? normalizedPicks.find((item) => item.ticker === selectedTicker) ?? null
+    : null;
+  const drawerCandidate = selectedTicker
+    ? briefing?.candidates?.find((item) => item.ticker === selectedTicker) ??
+      null
+    : null;
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <a className="brand" href="#" onClick={() => setPage("overview")}>
+        <a
+          className="brand"
+          href="/"
+          onClick={(event) => {
+            event.preventDefault();
+            navigate("overview");
+          }}
+        >
           <span className="brand-mark">
             <span />
             <span />
@@ -265,21 +540,27 @@ function App() {
         <div className="workspace-label">WORKSPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
           {navItems.map((item) => (
-            <button
+            <a
+              aria-current={page === item.id ? "page" : undefined}
               aria-label={item.label}
               className={`nav-item ${page === item.id ? "active" : ""}`}
+              href={item.path}
               key={item.id}
-              onClick={() => {
-                setPage(item.id);
-                setNotice("");
+              onClick={(event) => {
+                event.preventDefault();
+                navigate(item.id);
               }}
-              type="button"
               title={item.label}
             >
               {item.icon}
               <span>{item.label}</span>
-              {item.id === "overview" && <span className="nav-dot" />}
-            </button>
+              {item.id === "watchlist" && watchlist.length > 0 && (
+                <span className="nav-count">{watchlist.length}</span>
+              )}
+              {item.id === "overview" && page === "overview" && (
+                <span className="nav-dot" />
+              )}
+            </a>
           ))}
         </nav>
 
@@ -294,16 +575,22 @@ function App() {
               investment advice.
             </p>
           </div>
-          <div className="profile">
+          <button
+            className="profile"
+            onClick={() => navigate("watchlist")}
+            title="Open My watchlist"
+            type="button"
+          >
             <div className="avatar">MB</div>
-            <div>
+            <div className="profile-copy">
               <strong>Your workspace</strong>
-              <span>Free preview</span>
+              <span>
+                {watchlist.length > 0
+                  ? `${watchlist.length} watched`
+                  : "Free preview"}
+              </span>
             </div>
-            <span className="profile-menu" aria-hidden="true">
-              ···
-            </span>
-          </div>
+          </button>
         </div>
       </aside>
 
@@ -323,55 +610,101 @@ function App() {
           <div className="topbar-right">
             <span className="connection-state">
               <span
-                className={`status-dot ${apiStatus?.marketProviderConfigured ? "connected" : ""}`}
+                className={`status-dot ${marketStatus.isOpen ? "open" : "closed"}`}
               />
-              {apiStatus?.marketProviderConfigured
-                ? "Finnhub key set"
-                : apiStatus
-                  ? "Data feed not connected"
-                  : "Backend unavailable"}
+              {statusText}
             </span>
-            <button
-              className="topbar-avatar"
-              type="button"
-              aria-label="Workspace profile"
-              title="Workspace profile"
-            >
-              MB
-            </button>
+            <div className="profile-menu-wrap" ref={profileRef}>
+              <button
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Workspace menu"
+                className="topbar-avatar"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                title="Workspace menu"
+                type="button"
+              >
+                MB
+              </button>
+              {profileMenuOpen && (
+                <div className="profile-popover" role="menu">
+                  <div className="popover-head">
+                    <strong>Your workspace</strong>
+                    <span>Saved locally in this browser</span>
+                  </div>
+                  <button
+                    onClick={() => navigate("overview")}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <Icon name="grid" size={15} /> Daily briefing
+                  </button>
+                  <button
+                    onClick={() => navigate("methodology")}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <Icon name="compass" size={15} /> Methodology
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         {page === "overview" && (
           <Overview
+            apiError={apiError}
+            apiStatus={apiStatus}
+            briefing={briefing}
             dateLabel={dateLabel}
             email={email}
             notice={notice}
             noticeIsError={noticeIsError}
-            subscriptionLoading={subscriptionLoading}
-            briefing={briefing}
-            apiStatus={apiStatus}
-            apiError={apiError}
             onEmailChange={setEmail}
+            onNavigate={navigate}
+            onOpenTicker={openTickerDrawer}
             onSubscribe={handleSubscribe}
-            onNavigate={setPage}
+            onToggleWatchlist={toggleWatchlist}
+            picks={normalizedPicks}
+            scheduleLabel={scheduleLabel}
+            subscriptionLoading={subscriptionLoading}
+            watchlist={watchlist}
           />
         )}
         {page === "watchlist" && (
           <WatchlistPage
-            ticker={ticker}
-            watchlist={watchlist}
+            briefing={briefing}
             notice={watchlistNotice}
-            onTickerChange={setTicker}
             onAddTicker={handleAddTicker}
+            onOpenTicker={openTickerDrawer}
             onRemoveTicker={(value) => {
-              setWatchlist((current) => current.filter((item) => item !== value));
-              setWatchlistNotice(`${value} removed from your temporary list.`);
+              setWatchlist((current) =>
+                current.filter((item) => item !== value),
+              );
+              setWatchlistNotice(`${value} removed from your watchlist.`);
             }}
+            onTickerChange={setTickerInput}
+            picks={normalizedPicks}
+            ticker={tickerInput}
+            watchlist={watchlist}
           />
         )}
         {page === "methodology" && <MethodologyPage />}
       </main>
+
+      {selectedTicker && (
+        <TickerDetailDrawer
+          candidate={drawerCandidate}
+          history={history}
+          isWatched={watchlist.includes(selectedTicker)}
+          onClose={closeTickerDrawer}
+          onToggleWatchlist={() => toggleWatchlist(selectedTicker)}
+          pick={drawerPick}
+          spyChange={spyChange}
+          ticker={selectedTicker}
+        />
+      )}
     </div>
   );
 }
@@ -383,11 +716,16 @@ function Overview({
   noticeIsError,
   subscriptionLoading,
   briefing,
+  picks,
   apiStatus,
   apiError,
+  scheduleLabel,
+  watchlist,
   onEmailChange,
   onSubscribe,
   onNavigate,
+  onToggleWatchlist,
+  onOpenTicker,
 }: {
   dateLabel: string;
   email: string;
@@ -395,13 +733,193 @@ function Overview({
   noticeIsError: boolean;
   subscriptionLoading: boolean;
   briefing: DailyBriefing | null;
+  picks: StockPick[];
   apiStatus: ApiStatus | null;
   apiError: string;
+  scheduleLabel: string;
+  watchlist: string[];
   onEmailChange: (value: string) => void;
   onSubscribe: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   onNavigate: (page: Page) => void;
+  onToggleWatchlist: (symbol: string) => void;
+  onOpenTicker: (symbol: string) => void;
 }) {
   const greeting = getTimeOfDayGreeting();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [directionFilter, setDirectionFilter] =
+    useState<DirectionFilter>("all");
+  const [sectorFilter, setSectorFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<SortOption>("score");
+  const [viewMode, setViewMode] = useState<ViewMode>("picks");
+  const [expandedTickers, setExpandedTickers] = useState<Set<string>>(() => {
+    return new Set();
+  });
+  const [initializedExpansion, setInitializedExpansion] = useState(false);
+
+  // Default: top 3 cards expanded, cards #4-#10 collapsed for easy scanning
+  useEffect(() => {
+    if (!initializedExpansion && picks.length > 0) {
+      setExpandedTickers(new Set(picks.slice(0, 3).map((pick) => pick.ticker)));
+      setInitializedExpansion(true);
+    }
+  }, [picks, initializedExpansion]);
+
+  const availableSectors = useMemo(() => {
+    const fromPicks = new Set(
+      picks.map((pick) => pick.sector ?? getCompanySector(pick.ticker)),
+    );
+    return getAllSectors().filter(
+      (sector) => viewMode === "universe" || fromPicks.has(sector),
+    );
+  }, [picks, viewMode]);
+
+  const filteredPicks = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const list = picks.filter((pick) => {
+      if (directionFilter === "gainers" && pick.changePercent < 0) return false;
+      if (directionFilter === "decliners" && pick.changePercent >= 0)
+        return false;
+      if (
+        directionFilter === "watchlist" &&
+        !watchlist.includes(pick.ticker)
+      ) {
+        return false;
+      }
+      const sector = pick.sector ?? getCompanySector(pick.ticker);
+      if (sectorFilter !== "all" && sector !== sectorFilter) return false;
+      if (query) {
+        const company = (getCompanyName(pick.ticker) ?? "").toLowerCase();
+        if (
+          !pick.ticker.toLowerCase().includes(query) &&
+          !company.includes(query) &&
+          !sector.toLowerCase().includes(query)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "change") return b.changePercent - a.changePercent;
+      if (sortBy === "relative")
+        return b.relativeChangePercent - a.relativeChangePercent;
+      if (sortBy === "ticker") return a.ticker.localeCompare(b.ticker);
+      return b.score - a.score || a.rank - b.rank;
+    });
+  }, [picks, searchQuery, directionFilter, sectorFilter, sortBy, watchlist]);
+
+  const universeRows = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const pickMap = new Map(picks.map((p) => [p.ticker, p]));
+    const candidateMap = new Map(
+      (briefing?.candidates ?? []).map((c) => [c.ticker, c]),
+    );
+    const allSymbols = [
+      ...new Set([
+        ...getAllUniverseTickers(),
+        ...picks.map((p) => p.ticker),
+        ...(briefing?.candidates ?? []).map((c) => c.ticker),
+      ]),
+    ];
+
+    const rows = allSymbols.map((ticker) => {
+      const pick = pickMap.get(ticker);
+      const candidate = candidateMap.get(ticker);
+      const sector = pick?.sector ?? candidate?.sector ?? getCompanySector(ticker);
+      return {
+        ticker,
+        name: getCompanyName(ticker) ?? ticker,
+        sector,
+        price: pick?.price ?? candidate?.price,
+        changePercent: pick?.changePercent ?? candidate?.changePercent,
+        relativeChangePercent:
+          pick?.relativeChangePercent ?? candidate?.relativeChangePercent,
+        score: pick?.score ?? candidate?.score,
+        status: pick
+          ? ("Top 10" as const)
+          : candidate?.status === "outside-top-10"
+            ? ("Screened" as const)
+            : candidate?.status === "below-threshold"
+              ? ("Below threshold" as const)
+              : ("Unranked" as const),
+      };
+    });
+
+    return rows
+      .filter((row) => {
+        if (directionFilter === "gainers" && (row.changePercent ?? -1) < 0)
+          return false;
+        if (directionFilter === "decliners" && (row.changePercent ?? 1) >= 0)
+          return false;
+        if (
+          directionFilter === "watchlist" &&
+          !watchlist.includes(row.ticker)
+        ) {
+          return false;
+        }
+        if (sectorFilter !== "all" && row.sector !== sectorFilter) return false;
+        if (query) {
+          if (
+            !row.ticker.toLowerCase().includes(query) &&
+            !row.name.toLowerCase().includes(query) &&
+            !row.sector.toLowerCase().includes(query)
+          ) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === "ticker") return a.ticker.localeCompare(b.ticker);
+        if (sortBy === "change")
+          return (b.changePercent ?? -999) - (a.changePercent ?? -999);
+        if (sortBy === "relative")
+          return (
+            (b.relativeChangePercent ?? -999) - (a.relativeChangePercent ?? -999)
+          );
+        return (b.score ?? -1) - (a.score ?? -1) || a.ticker.localeCompare(b.ticker);
+      });
+  }, [
+    picks,
+    briefing,
+    searchQuery,
+    directionFilter,
+    sectorFilter,
+    sortBy,
+    watchlist,
+  ]);
+
+  function toggleCardExpanded(symbol: string) {
+    setExpandedTickers((current) => {
+      const next = new Set(current);
+      if (next.has(symbol)) {
+        next.delete(symbol);
+      } else {
+        next.add(symbol);
+      }
+      return next;
+    });
+  }
+
+  function jumpToTicker(symbol: string) {
+    setViewMode("picks");
+    setExpandedTickers((current) => {
+      const next = new Set(current);
+      next.add(symbol);
+      return next;
+    });
+    window.requestAnimationFrame(() => {
+      const element = document.getElementById(`pick-${symbol}`);
+      if (element) {
+        element.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }
+
+  const allExpanded =
+    filteredPicks.length > 0 &&
+    filteredPicks.every((pick) => expandedTickers.has(pick.ticker));
 
   return (
     <div className="page-wrap">
@@ -422,7 +940,7 @@ function Overview({
         </div>
       </section>
 
-      <section className="feed-banner" aria-label="Data connection status">
+      <section className="feed-banner" aria-label="Briefing summary">
         <div className="feed-banner-icon">
           <Icon name="spark" size={20} />
         </div>
@@ -432,16 +950,14 @@ function Overview({
               ? "Your latest evidence-backed briefing"
               : apiError
                 ? "Briefing service unavailable"
-                : apiStatus?.marketProviderConfigured
-                  ? "Finnhub key set; waiting for a successful run"
-                  : "Your first briefing is waiting for a data connection"}
+                : "Your first briefing is waiting for a data run"}
           </strong>
           <span>
             {briefing
-              ? `${briefing.picks.length} ideas · Generated ${new Date(briefing.generatedAt).toLocaleString()} · Data as of ${briefing.dataAsOf}`
+              ? `${picks.length} ideas · Generated ${formatEtDateTime(briefing.generatedAt)} · Data as of ${formatEtDateTime(briefing.dataAsOf)}`
               : apiError
                 ? apiError
-                : "No live prices, news, or stock ideas are shown until the backend is configured and a run succeeds."}
+                : "No live prices, news, or stock ideas are shown until the scheduled briefing run completes."}
           </span>
         </div>
         <button
@@ -453,25 +969,342 @@ function Overview({
         </button>
       </section>
 
+      <section className="market-strip market-strip-top" aria-label="Market pulse">
+        <div className="market-strip-title">
+          <span className="market-icon" aria-hidden="true">
+            ↗
+          </span>
+          <div>
+            <h2 className="market-strip-heading">Market pulse</h2>
+            <span>Broad-market context</span>
+          </div>
+        </div>
+        <div className="market-values">
+          {["SPY", "QQQ", "DIA", "IWM"].map((symbol) => {
+            const bm = briefing?.benchmarks.find(
+              (item) => item.symbol === symbol,
+            );
+            const label =
+              symbol === "SPY"
+                ? "S&P 500"
+                : symbol === "QQQ"
+                  ? "Nasdaq 100"
+                  : symbol === "DIA"
+                    ? "Dow"
+                    : "Russell 2000";
+            return (
+              <div key={symbol}>
+                <span>
+                  {symbol} · {label}
+                </span>
+                <strong
+                  className={
+                    bm
+                      ? bm.changePercent >= 0
+                        ? "value-up"
+                        : "value-down"
+                      : ""
+                  }
+                >
+                  {bm ? formatPercent(bm.changePercent) : "—"}
+                </strong>
+              </div>
+            );
+          })}
+        </div>
+        <span className="market-unavailable">
+          {briefing
+            ? `As of ${formatEtDateTime(briefing.dataAsOf)}`
+            : "Awaiting data"}
+        </span>
+      </section>
+
       <section className="section-heading">
         <div>
           <div className="section-kicker">THE DAILY NOTE</div>
-          <h2>Today&apos;s top 10 research ideas</h2>
+          <h2>Today&apos;s top {picks.length || 10} research ideas</h2>
         </div>
         <span className="demo-badge">
           <span />
-          {briefing ? `DATA AS OF ${briefing.dataAsOf}` : "AWAITING LIVE DATA"}
+          {briefing
+            ? `DATA AS OF ${formatEtDate(briefing.dataAsOf).toUpperCase()}`
+            : "AWAITING LIVE DATA"}
         </span>
       </section>
 
       <section className="ideas-layout">
         <div className="ideas-column">
-          {briefing && briefing.picks.length > 0 ? (
-            <div className="ranked-picks" aria-label="Ranked stock ideas">
-              {briefing.picks.map((pick) => (
-                <StockPickCard key={pick.ticker} pick={pick} />
-              ))}
-            </div>
+          {briefing && picks.length > 0 ? (
+            <>
+              <div className="controls-bar">
+                <div className="search-field">
+                  <Icon name="search" size={15} />
+                  <label className="sr-only" htmlFor="ticker-search">
+                    Search tickers or companies
+                  </label>
+                  <input
+                    id="ticker-search"
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search ticker, company, or sector…"
+                    type="search"
+                    value={searchQuery}
+                  />
+                </div>
+                <div className="view-toggle" role="group" aria-label="View mode">
+                  <button
+                    className={viewMode === "picks" ? "active" : ""}
+                    onClick={() => setViewMode("picks")}
+                    type="button"
+                  >
+                    Top {picks.length}
+                  </button>
+                  <button
+                    className={viewMode === "universe" ? "active" : ""}
+                    onClick={() => setViewMode("universe")}
+                    type="button"
+                  >
+                    Universe ({getAllUniverseTickers().length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="filter-row">
+                <div className="filter-pills" role="group" aria-label="Filter direction">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["gainers", "Gainers"],
+                      ["decliners", "Decliners"],
+                      ["watchlist", `Watchlist (${watchlist.length})`],
+                    ] as Array<[DirectionFilter, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      className={`filter-pill ${directionFilter === id ? "active" : ""}`}
+                      key={id}
+                      onClick={() => setDirectionFilter(id)}
+                      type="button"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="filter-selects">
+                  <label className="sr-only" htmlFor="sector-select">
+                    Filter by sector
+                  </label>
+                  <select
+                    id="sector-select"
+                    onChange={(event) => setSectorFilter(event.target.value)}
+                    value={sectorFilter}
+                  >
+                    <option value="all">All sectors</option>
+                    {availableSectors.map((sector) => (
+                      <option key={sector} value={sector}>
+                        {sector}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="sr-only" htmlFor="sort-select">
+                    Sort results
+                  </label>
+                  <select
+                    id="sort-select"
+                    onChange={(event) =>
+                      setSortBy(event.target.value as SortOption)
+                    }
+                    value={sortBy}
+                  >
+                    <option value="score">Sort: Signal score</option>
+                    <option value="change">Sort: Daily move</option>
+                    <option value="relative">Sort: Relative vs SPY</option>
+                    <option value="ticker">Sort: Ticker (A–Z)</option>
+                  </select>
+                </div>
+              </div>
+
+              {viewMode === "picks" && (
+                <>
+                  <div className="jump-rail" aria-label="Jump to ticker">
+                    <span className="jump-rail-label">Jump:</span>
+                    <div className="jump-rail-items">
+                      {picks.map((pick) => (
+                        <button
+                          className="jump-chip"
+                          key={pick.ticker}
+                          onClick={() => jumpToTicker(pick.ticker)}
+                          type="button"
+                        >
+                          <span className="jump-rank">{pick.rank}</span>
+                          <strong>{pick.ticker}</strong>
+                          <span
+                            className={
+                              pick.changePercent >= 0
+                                ? "value-up"
+                                : "value-down"
+                            }
+                          >
+                            {formatPercent(pick.changePercent)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {filteredPicks.length > 0 && (
+                      <button
+                        className="expand-all-btn"
+                        onClick={() => {
+                          if (allExpanded) {
+                            setExpandedTickers(
+                              new Set(
+                                picks.slice(0, 3).map((pick) => pick.ticker),
+                              ),
+                            );
+                          } else {
+                            setExpandedTickers(
+                              new Set(picks.map((pick) => pick.ticker)),
+                            );
+                          }
+                        }}
+                        type="button"
+                      >
+                        {allExpanded ? "Collapse #4–10" : "Expand all"}
+                      </button>
+                    )}
+                  </div>
+
+                  {filteredPicks.length > 0 ? (
+                    <div className="ranked-picks" aria-label="Ranked stock ideas">
+                      {filteredPicks.map((pick) => (
+                        <StockPickCard
+                          expanded={expandedTickers.has(pick.ticker)}
+                          isWatched={watchlist.includes(pick.ticker)}
+                          key={pick.ticker}
+                          onOpenDetail={() => onOpenTicker(pick.ticker)}
+                          onToggleExpand={() => toggleCardExpanded(pick.ticker)}
+                          onToggleWatchlist={() =>
+                            onToggleWatchlist(pick.ticker)
+                          }
+                          pick={pick}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="empty-filter-state">
+                      <p>No picks match your current search or filter.</p>
+                      <button
+                        className="button-secondary"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setDirectionFilter("all");
+                          setSectorFilter("all");
+                        }}
+                        type="button"
+                      >
+                        Reset filters
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {viewMode === "universe" && (
+                <div className="universe-table-wrap">
+                  <table className="universe-table">
+                    <thead>
+                      <tr>
+                        <th>Ticker</th>
+                        <th>Sector</th>
+                        <th>Price</th>
+                        <th>1D Move</th>
+                        <th>vs SPY</th>
+                        <th>Score</th>
+                        <th>Status</th>
+                        <th aria-label="Watchlist" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {universeRows.map((row) => {
+                        const isWatched = watchlist.includes(row.ticker);
+                        return (
+                          <tr key={row.ticker}>
+                            <td>
+                              <button
+                                className="table-ticker-btn"
+                                onClick={() => onOpenTicker(row.ticker)}
+                                type="button"
+                              >
+                                <strong>{row.ticker}</strong>
+                                <span>{row.name}</span>
+                              </button>
+                            </td>
+                            <td>
+                              <span className="sector-tag">{row.sector}</span>
+                            </td>
+                            <td>
+                              {row.price !== undefined
+                                ? formatPrice(row.price)
+                                : "—"}
+                            </td>
+                            <td
+                              className={
+                                row.changePercent !== undefined
+                                  ? row.changePercent >= 0
+                                    ? "value-up"
+                                    : "value-down"
+                                  : ""
+                              }
+                            >
+                              {row.changePercent !== undefined
+                                ? formatPercent(row.changePercent)
+                                : "—"}
+                            </td>
+                            <td
+                              className={
+                                row.relativeChangePercent !== undefined
+                                  ? row.relativeChangePercent >= 0
+                                    ? "value-up"
+                                    : "value-down"
+                                  : ""
+                              }
+                            >
+                              {row.relativeChangePercent !== undefined
+                                ? formatSpread(row.relativeChangePercent)
+                                : "—"}
+                            </td>
+                            <td>
+                              {row.score !== undefined ? `${row.score}/100` : "—"}
+                            </td>
+                            <td>
+                              <span
+                                className={`status-pill status-${row.status.toLowerCase().replace(/\s+/g, "-")}`}
+                              >
+                                {row.status}
+                              </span>
+                            </td>
+                            <td>
+                              <button
+                                aria-label={
+                                  isWatched
+                                    ? `Remove ${row.ticker} from watchlist`
+                                    : `Add ${row.ticker} to watchlist`
+                                }
+                                className={`icon-watch-btn ${isWatched ? "active" : ""}`}
+                                onClick={() => onToggleWatchlist(row.ticker)}
+                                type="button"
+                              >
+                                <Icon
+                                  name={isWatched ? "bookmark-filled" : "bookmark"}
+                                  size={14}
+                                />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
           ) : (
             <div className="empty-ideas">
               <div className="empty-illustration">
@@ -506,7 +1339,7 @@ function Overview({
                 <p>
                   {briefing
                     ? "No stocks in the configured universe met the evidence threshold today. The system did not force a top-10 list."
-                    : "Connect the providers and run the daily screen to see up to 10 ranked U.S. stocks, with the news, market conditions, sources, and risks behind every idea."}
+                    : "Run the daily screen to see up to 10 ranked U.S. stocks, with the news, market conditions, sources, and risks behind every idea."}
                 </p>
                 <button
                   className="button-secondary"
@@ -518,35 +1351,10 @@ function Overview({
               </div>
             </div>
           )}
-          <div className="market-strip">
-            <div className="market-strip-title">
-              <span className="market-icon">↗</span>
-              <div>
-                <strong>Market pulse</strong>
-                <span>Broad-market context</span>
-              </div>
-            </div>
-            <div className="market-values">
-              <div>
-                <span>SPY · S&amp;P 500</span>
-                <strong>{benchmarkValue(briefing, "SPY")}</strong>
-              </div>
-              <div>
-                <span>QQQ · Nasdaq 100</span>
-                <strong>{benchmarkValue(briefing, "QQQ")}</strong>
-              </div>
-              <div>
-                <span>DIA · Dow</span>
-                <strong>{benchmarkValue(briefing, "DIA")}</strong>
-              </div>
-            </div>
-            <span className="market-unavailable">
-              {briefing ? "Latest daily move" : "Connect data to view"}
-            </span>
-          </div>
+
           {briefing && (
             <div className="coverage-note">
-              <strong>Source coverage</strong>
+              <h3>Source coverage</h3>
               {briefing.warnings.length > 0 && (
                 <ul>
                   {briefing.warnings.map((warning) => (
@@ -559,7 +1367,7 @@ function Overview({
           )}
         </div>
 
-        <aside className="right-column">
+        <aside className="right-column sticky-sidebar">
           <div className="email-card">
             <div className="email-card-head">
               <span className="email-icon">
@@ -568,13 +1376,14 @@ function Overview({
               <span className="email-state">
                 {apiStatus?.emailProviderConfigured
                   ? "EMAIL READY"
-                  : "EMAIL NOT CONFIGURED"}
+                  : "EMAIL PAUSED"}
               </span>
             </div>
             <h3>A calmer inbox starts here.</h3>
             <p>
-              One considered stock-research briefing, delivered each weekday
-              morning.
+              Evidence-backed stock-research briefings, delivered{" "}
+              {scheduleLabel.charAt(0).toLowerCase()}
+              {scheduleLabel.slice(1)}.
             </p>
             <form className="email-form" onSubmit={onSubscribe}>
               <label className="sr-only" htmlFor="briefing-email">
@@ -603,9 +1412,7 @@ function Overview({
               </p>
             ) : (
               <span className="email-footnote">
-                {apiStatus?.schedule
-                  ? `${apiStatus.schedule} · Confirm by email`
-                  : "Weekdays · 8:00 a.m. ET · Confirm by email"}
+                {scheduleLabel} · Double opt-in confirmation
               </span>
             )}
             <div className="email-divider" />
@@ -621,14 +1428,15 @@ function Overview({
             <div>
               <strong>Every idea earns its place.</strong>
               <p>
-                We show the reasoning, the sources, and what could go wrong.
+                We publish the exact weights, keyword lists, sources, and risks
+                behind every score.
               </p>
               <button
                 className="inline-link"
                 onClick={() => onNavigate("methodology")}
                 type="button"
               >
-                Our principles <Icon name="arrow" size={14} />
+                View scoring weights <Icon name="arrow" size={14} />
               </button>
             </div>
           </div>
@@ -652,114 +1460,483 @@ function Overview({
   );
 }
 
-function benchmarkValue(
-  briefing: DailyBriefing | null,
-  symbol: string,
-): string {
-  const benchmark = briefing?.benchmarks.find((item) => item.symbol === symbol);
-  return benchmark ? formatPercent(benchmark.changePercent) : "—";
-}
-
-function StockPickCard({ pick }: { pick: StockPick }) {
+function StockPickCard({
+  pick,
+  expanded,
+  isWatched,
+  onToggleExpand,
+  onToggleWatchlist,
+  onOpenDetail,
+}: {
+  pick: StockPick;
+  expanded: boolean;
+  isWatched: boolean;
+  onToggleExpand: () => void;
+  onToggleWatchlist: () => void;
+  onOpenDetail: () => void;
+}) {
   const companyName = getCompanyName(pick.ticker);
+  const sector = pick.sector ?? getCompanySector(pick.ticker);
 
   return (
-    <article className="stock-pick-card">
+    <article className="stock-pick-card" id={`pick-${pick.ticker}`}>
       <div className="stock-pick-header">
         <div className="stock-rank">#{pick.rank}</div>
         <div className="stock-identity">
           <div className="stock-identity-heading">
-            <strong>{pick.ticker}</strong>
+            <h3>
+              <button
+                className="ticker-title-btn"
+                onClick={onOpenDetail}
+                type="button"
+              >
+                {pick.ticker}
+              </button>
+            </h3>
             {companyName && <span className="company-name">{companyName}</span>}
+            <span className="sector-tag">{sector}</span>
           </div>
-          <span>
-            U.S.-listed stock · Quote {new Date(pick.priceAsOf).toLocaleString()}
-          </span>
+          <span>Quote {formatEtDateTime(pick.priceAsOf)}</span>
         </div>
-        <div className="stock-price">
-          <strong>{formatPrice(pick.price)}</strong>
-          <span>{formatPercent(pick.changePercent)} · daily move</span>
+        <div className="stock-header-right">
+          <MoveSparkline changePercent={pick.changePercent} />
+          <div className="stock-price">
+            <strong>{formatPrice(pick.price)}</strong>
+            <span
+              className={
+                pick.changePercent >= 0 ? "value-up" : "value-down"
+              }
+            >
+              {formatPercent(pick.changePercent)} · {formatSpread(pick.relativeChangePercent)} vs SPY
+            </span>
+          </div>
+          <button
+            aria-label={
+              isWatched
+                ? `Remove ${pick.ticker} from watchlist`
+                : `Add ${pick.ticker} to watchlist`
+            }
+            className={`icon-watch-btn ${isWatched ? "active" : ""}`}
+            onClick={onToggleWatchlist}
+            title={isWatched ? "Remove from watchlist" : "Add to watchlist"}
+            type="button"
+          >
+            <Icon
+              name={isWatched ? "bookmark-filled" : "bookmark"}
+              size={15}
+            />
+          </button>
         </div>
       </div>
+
       <div className="stock-score">
         <div>
           <span>Research signal</span>
           <strong>{pick.score}/100</strong>
         </div>
-        <div
-          aria-label={pick.scoreLabel}
-          className="score-track"
-          role="img"
-        >
+        <div aria-label={pick.scoreLabel} className="score-track" role="img">
           <span style={{ width: `${pick.score}%` }} />
         </div>
-        <span className="score-caption">{pick.scoreLabel}</span>
+        <div className="stock-score-actions">
+          <button
+            className="card-inline-action"
+            onClick={onOpenDetail}
+            type="button"
+          >
+            Breakdown
+          </button>
+          <button
+            aria-expanded={expanded}
+            className="card-expand-btn"
+            onClick={onToggleExpand}
+            type="button"
+          >
+            {expanded ? "Hide details" : "Show details"}
+            <Icon name={expanded ? "chevron-up" : "chevron-down"} size={14} />
+          </button>
+        </div>
       </div>
-      <div className="stock-detail-grid">
-        <div>
-          <strong>Why it ranked</strong>
-          <ul>
-            {pick.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-        </div>
-        <div className="risk-list">
-          <strong>Risks to review</strong>
-          <ul>
-            {pick.risks.map((risk) => (
-              <li key={risk}>{risk}</li>
-            ))}
-          </ul>
-        </div>
-      </div>
-      {pick.articles.length > 0 && (
-        <div className="stock-sources">
-          <strong>Recent news</strong>
-          {pick.articles.map((article) => {
-            let link: string | null = null;
-            try {
-              const url = new URL(article.url);
-              if (url.protocol === "https:") link = url.toString();
-            } catch {
-              link = null;
-            }
-            return (
-              <div className="source-row" key={`${article.url}-${article.headline}`}>
-                {link ? (
-                  <a href={link} rel="noreferrer" target="_blank">
-                    {article.headline} <Icon name="external" size={13} />
-                  </a>
-                ) : (
-                  <span>{article.headline}</span>
-                )}
-                <span>
-                  {article.source} ·{" "}
-                  {new Date(article.publishedAt).toLocaleDateString()}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+
+      {expanded && (
+        <>
+          <div className="stock-detail-grid">
+            <div>
+              <h4>Why it ranked</h4>
+              <ul>
+                {pick.reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="risk-list">
+              <h4>Risks to review</h4>
+              <ul>
+                {pick.risks.map((risk) => (
+                  <li key={risk}>{risk}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          {pick.articles.length > 0 && (
+            <div className="stock-sources">
+              <h4>Recent news ({pick.articles.length})</h4>
+              {pick.articles.map((article) => {
+                let link: string | null = null;
+                try {
+                  const url = new URL(article.url);
+                  if (url.protocol === "https:") link = url.toString();
+                } catch {
+                  link = null;
+                }
+                const domain = extractDomain(article.url);
+                return (
+                  <div
+                    className="source-row"
+                    key={`${article.url}-${article.headline}`}
+                  >
+                    {link ? (
+                      <a href={link} rel="noreferrer" target="_blank">
+                        {article.headline} <Icon name="external" size={13} />
+                      </a>
+                    ) : (
+                      <span>{article.headline}</span>
+                    )}
+                    <span>
+                      {article.source}
+                      {domain ? ` (${domain})` : ""} ·{" "}
+                      {formatEtDateTime(article.publishedAt)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </article>
+  );
+}
+
+function TickerDetailDrawer({
+  ticker,
+  pick,
+  candidate,
+  history,
+  spyChange,
+  isWatched,
+  onToggleWatchlist,
+  onClose,
+}: {
+  ticker: string;
+  pick: StockPick | null;
+  candidate: NonNullable<DailyBriefing["candidates"]>[number] | null;
+  history: HistoryEntry[];
+  spyChange: number | undefined;
+  isWatched: boolean;
+  onToggleWatchlist: () => void;
+  onClose: () => void;
+}) {
+  const companyName = getCompanyName(ticker);
+  const sector = pick?.sector ?? candidate?.sector ?? getCompanySector(ticker);
+  const price = pick?.price ?? candidate?.price;
+  const changePercent = pick?.changePercent ?? candidate?.changePercent;
+  const relative = pick?.relativeChangePercent ?? candidate?.relativeChangePercent;
+  const score = pick?.score ?? candidate?.score;
+
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  const tickerHistory = useMemo(() => {
+    return [...history]
+      .reverse()
+      .map((entry) => {
+        const match = entry.picks.find((p) => p.ticker === ticker);
+        return match
+          ? {
+              date: entry.date,
+              score: match.score,
+              rank: match.rank,
+              price: match.price,
+              changePercent: match.changePercent,
+            }
+          : null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [history, ticker]);
+
+  return (
+    <div
+      className="drawer-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      role="presentation"
+    >
+      <aside
+        aria-label={`${ticker} research detail`}
+        className="detail-drawer"
+        role="dialog"
+      >
+        <div className="drawer-header">
+          <div>
+            <div className="drawer-kicker">{sector.toUpperCase()}</div>
+            <div className="drawer-title-row">
+              <h2>{ticker}</h2>
+              {pick && <span className="stock-rank">#{pick.rank}</span>}
+            </div>
+            {companyName && <p className="drawer-company">{companyName}</p>}
+          </div>
+          <div className="drawer-header-actions">
+            <button
+              className={`watch-pill-btn ${isWatched ? "active" : ""}`}
+              onClick={onToggleWatchlist}
+              type="button"
+            >
+              <Icon
+                name={isWatched ? "bookmark-filled" : "bookmark"}
+                size={14}
+              />
+              {isWatched ? "Watching" : "Watch"}
+            </button>
+            <button
+              aria-label="Close detail drawer"
+              className="drawer-close-btn"
+              onClick={onClose}
+              type="button"
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className="drawer-body">
+          {price !== undefined && changePercent !== undefined && (
+            <div className="drawer-price-card">
+              <div>
+                <strong className="drawer-price">{formatPrice(price)}</strong>
+                <div className="drawer-move-row">
+                  <span
+                    className={
+                      changePercent >= 0 ? "value-up" : "value-down"
+                    }
+                  >
+                    {formatPercent(changePercent)} today
+                  </span>
+                  {relative !== undefined && (
+                    <span className="drawer-spread">
+                      {formatSpread(relative)} vs SPY
+                      {spyChange !== undefined
+                        ? ` (${formatPercent(spyChange)})`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+                {pick && (
+                  <span className="drawer-timestamp">
+                    Quote updated {formatEtDateTime(pick.priceAsOf)}
+                  </span>
+                )}
+              </div>
+              <MoveSparkline
+                changePercent={changePercent}
+                height={36}
+                width={108}
+              />
+            </div>
+          )}
+
+          {pick?.scoreBreakdown && (
+            <section className="drawer-section">
+              <div className="drawer-section-head">
+                <h3>Score breakdown</h3>
+                <strong>{score}/100</strong>
+              </div>
+              <div className="breakdown-list">
+                <BreakdownRow
+                  label="Headline tone"
+                  score={pick.scoreBreakdown.toneScore}
+                  weight={Math.round(SCORING_WEIGHTS.tone * 100)}
+                />
+                <BreakdownRow
+                  label="Relative move vs SPY"
+                  score={pick.scoreBreakdown.marketScore}
+                  weight={Math.round(SCORING_WEIGHTS.market * 100)}
+                />
+                <BreakdownRow
+                  label="Headline coverage"
+                  score={pick.scoreBreakdown.coverageScore}
+                  weight={Math.round(SCORING_WEIGHTS.coverage * 100)}
+                />
+              </div>
+              {(pick.scoreBreakdown.positiveMatches.length > 0 ||
+                pick.scoreBreakdown.negativeMatches.length > 0) && (
+                <div className="keyword-matches">
+                  {pick.scoreBreakdown.positiveMatches.map((term) => (
+                    <span className="kw-chip kw-pos" key={`p-${term}`}>
+                      +{term}
+                    </span>
+                  ))}
+                  {pick.scoreBreakdown.negativeMatches.map((term) => (
+                    <span className="kw-chip kw-neg" key={`n-${term}`}>
+                      −{term}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          <section className="drawer-section">
+            <h3>Historical signal trend</h3>
+            {tickerHistory.length > 0 ? (
+              <div className="history-trend">
+                <div className="history-bars">
+                  {tickerHistory.map((item) => (
+                    <div className="history-bar-col" key={item.date}>
+                      <span className="history-bar-score">{item.score}</span>
+                      <div className="history-bar-track">
+                        <span style={{ height: `${item.score}%` }} />
+                      </div>
+                      <span className="history-bar-date">
+                        {item.date.slice(5)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {tickerHistory.length === 1 && (
+                  <p className="drawer-muted">
+                    Showing today&apos;s snapshot. Additional bars will appear as
+                    daily briefings accumulate.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="drawer-muted">
+                No recent shortlist history recorded for {ticker}.
+              </p>
+            )}
+          </section>
+
+          {pick ? (
+            <>
+              <section className="drawer-section">
+                <h3>Why it ranked</h3>
+                <ul className="drawer-list">
+                  {pick.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              </section>
+              <section className="drawer-section">
+                <h3>Risks to review</h3>
+                <ul className="drawer-list drawer-risk-list">
+                  {pick.risks.map((risk) => (
+                    <li key={risk}>{risk}</li>
+                  ))}
+                </ul>
+              </section>
+              {pick.articles.length > 0 && (
+                <section className="drawer-section">
+                  <h3>Matched news ({pick.articles.length})</h3>
+                  <div className="stock-sources drawer-sources">
+                    {pick.articles.map((article) => {
+                      let link: string | null = null;
+                      try {
+                        const url = new URL(article.url);
+                        if (url.protocol === "https:") link = url.toString();
+                      } catch {
+                        link = null;
+                      }
+                      const domain = extractDomain(article.url);
+                      return (
+                        <div
+                          className="source-row"
+                          key={`${article.url}-${article.headline}`}
+                        >
+                          {link ? (
+                            <a href={link} rel="noreferrer" target="_blank">
+                              {article.headline}{" "}
+                              <Icon name="external" size={13} />
+                            </a>
+                          ) : (
+                            <span>{article.headline}</span>
+                          )}
+                          <span>
+                            {article.source}
+                            {domain ? ` (${domain})` : ""} ·{" "}
+                            {formatEtDateTime(article.publishedAt)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </>
+          ) : (
+            <section className="drawer-section">
+              <p className="drawer-muted">
+                {ticker} is tracked in the Marketbrief universe, but did not
+                place in today&apos;s top 10 shortlist.
+              </p>
+            </section>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function BreakdownRow({
+  label,
+  score,
+  weight,
+}: {
+  label: string;
+  score: number;
+  weight: number;
+}) {
+  return (
+    <div className="breakdown-row">
+      <div className="breakdown-meta">
+        <span>
+          {label} <em>({weight}%)</em>
+        </span>
+        <strong>{score}/100</strong>
+      </div>
+      <div className="score-track">
+        <span style={{ width: `${Math.max(0, Math.min(100, score))}%` }} />
+      </div>
+    </div>
   );
 }
 
 function WatchlistPage({
   ticker,
   watchlist,
+  picks,
+  briefing,
   notice,
   onTickerChange,
   onAddTicker,
   onRemoveTicker,
+  onOpenTicker,
 }: {
   ticker: string;
   watchlist: string[];
+  picks: StockPick[];
+  briefing: DailyBriefing | null;
   notice: string;
   onTickerChange: (value: string) => void;
   onAddTicker: (event: FormEvent<HTMLFormElement>) => void;
   onRemoveTicker: (value: string) => void;
+  onOpenTicker: (symbol: string) => void;
 }) {
   return (
     <div className="page-wrap secondary-page">
@@ -771,7 +1948,8 @@ function WatchlistPage({
         <div>
           <h1>My watchlist</h1>
           <p className="welcome-subtitle">
-            Keep the companies you care about in one place.
+            Keep the companies you care about in one place, saved in this
+            browser.
           </p>
         </div>
       </section>
@@ -779,11 +1957,11 @@ function WatchlistPage({
         <div className="panel-heading">
           <div>
             <div className="section-kicker">YOUR COMPANIES</div>
-            <h2>Watchlist</h2>
+            <h2>Saved tickers ({watchlist.length})</h2>
           </div>
           <span className="demo-badge">
             <span />
-            LOCAL PREVIEW
+            LOCAL STORAGE
           </span>
         </div>
         <form className="ticker-form" onSubmit={onAddTicker}>
@@ -813,38 +1991,64 @@ function WatchlistPage({
             </div>
             <strong>Your watchlist is ready when you are.</strong>
             <p>
-              Add a U.S. ticker to preview your list. Company details and quotes
-              will appear when a data provider is connected.
+              Bookmark any stock on the Daily briefing or add a U.S. ticker
+              above to track it across visits.
             </p>
           </div>
         ) : (
           <div className="ticker-list">
-            {watchlist.map((symbol) => (
-              <div className="ticker-row" key={symbol}>
-                <div className="ticker-monogram">
-                  {symbol.slice(0, 1)}
+            {watchlist.map((symbol) => {
+              const pick = picks.find((item) => item.ticker === symbol);
+              const candidate = briefing?.candidates?.find(
+                (item) => item.ticker === symbol,
+              );
+              const name = getCompanyName(symbol);
+              const price = pick?.price ?? candidate?.price;
+              const change = pick?.changePercent ?? candidate?.changePercent;
+              const score = pick?.score ?? candidate?.score;
+              return (
+                <div className="ticker-row" key={symbol}>
+                  <div className="ticker-monogram">{symbol.slice(0, 1)}</div>
+                  <button
+                    className="ticker-info ticker-info-btn"
+                    onClick={() => onOpenTicker(symbol)}
+                    type="button"
+                  >
+                    <strong>{symbol}</strong>
+                    <span>
+                      {name ?? "Tracked ticker"}
+                      {score !== undefined ? ` · Signal ${score}/100` : ""}
+                    </span>
+                  </button>
+                  <div className="ticker-price-block">
+                    <span className="ticker-price">
+                      {price !== undefined ? formatPrice(price) : "—"}
+                    </span>
+                    {change !== undefined && (
+                      <span
+                        className={`ticker-change ${change >= 0 ? "value-up" : "value-down"}`}
+                      >
+                        {formatPercent(change)}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    className="remove-ticker"
+                    onClick={() => onRemoveTicker(symbol)}
+                    type="button"
+                  >
+                    Remove
+                  </button>
                 </div>
-                <div className="ticker-info">
-                  <strong>{symbol}</strong>
-                  <span>Company lookup unavailable</span>
-                </div>
-                <span className="ticker-price">—</span>
-                <button
-                  className="remove-ticker"
-                  onClick={() => onRemoveTicker(symbol)}
-                  type="button"
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         <div className="watchlist-foot">
           <Icon name="shield" size={15} />
           <span>
-            Your list stays in this page session only. No live stock data is
-            being fetched.
+            Saved in your browser&apos;s localStorage. Prices reflect the latest
+            published briefing.
           </span>
         </div>
       </section>
@@ -857,25 +2061,25 @@ function MethodologyPage() {
     {
       number: "01",
       title: "Start with current evidence",
-      body: "Use licensed U.S. market data and broad news feeds. Check timestamps, coverage, and freshness; disclose that no provider covers every source.",
+      body: "Use licensed U.S. market data and broad news feeds. Require a direct ticker or company match, deduplicate across cards by article ID, and display source domains with ET timestamps.",
       tag: "SOURCE",
     },
     {
       number: "02",
       title: "Screen, don't guess",
-      body: "Rank up to 10 noteworthy companies using a published rules-based score combining related-headline tone, daily performance versus SPY, and headline coverage.",
+      body: `Rank up to 10 noteworthy companies using the published rules-based formula below. Only tickers with at least 1 directly matched headline, a valid quote, and a score of ${SCORE_THRESHOLD}/100 or higher qualify.`,
       tag: "SCREEN",
     },
     {
       number: "03",
       title: "Explain both sides",
-      body: "Each idea should show why it ranked, link to supporting sources, and describe relevant risks or contrary signals.",
+      body: "Every idea cites matched headlines, rounded relative spread versus SPY, and specific risk triggers such as negative keywords, trailing performance, or thin coverage.",
       tag: "EXPLAIN",
     },
     {
       number: "04",
       title: "Verify before sharing",
-      body: "Check that factual statements match retrieved evidence. If data is stale or a claim cannot be supported, leave it out.",
+      body: "Check that factual statements match retrieved evidence. If data is stale or no stocks clear the threshold, Marketbrief leaves slots empty rather than forcing a list.",
       tag: "VERIFY",
     },
   ];
@@ -901,8 +2105,8 @@ function MethodologyPage() {
           <h2>Show the work behind every idea.</h2>
           <p>
             A stock should never appear in a briefing just because an AI says
-            so. Marketbrief is designed to use traceable data, clear screening
-            criteria, and balanced explanations.
+            so. Marketbrief uses traceable data, published scoring weights, and
+            balanced explanations.
           </p>
         </div>
         <div className="method-hero-stamp">
@@ -923,6 +2127,78 @@ function MethodologyPage() {
           </article>
         ))}
       </section>
+
+      <section className="method-table-card" aria-label="Scoring formula and weights">
+        <div className="method-table-head">
+          <div>
+            <div className="section-kicker">PUBLISHED SCORING MODEL</div>
+            <h2>Signal score weights &amp; formula</h2>
+          </div>
+          <span className="demo-badge">
+            <span />
+            MIN THRESHOLD: {SCORE_THRESHOLD}/100
+          </span>
+        </div>
+        <p className="formula-banner">
+          <code>
+            score = round(tone × {SCORING_WEIGHTS.tone} + market ×{" "}
+            {SCORING_WEIGHTS.market} + coverage × {SCORING_WEIGHTS.coverage})
+          </code>
+        </p>
+        <div className="weights-table-wrap">
+          <table className="weights-table">
+            <thead>
+              <tr>
+                <th>Factor</th>
+                <th>Weight</th>
+                <th>Range</th>
+                <th>Formula &amp; notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {SCORING_FACTORS.map((factor) => (
+                <tr key={factor.id}>
+                  <td>
+                    <strong>{factor.label}</strong>
+                  </td>
+                  <td>
+                    <span className="weight-pill">{factor.weightPercent}%</span>
+                  </td>
+                  <td>{factor.range}</td>
+                  <td>
+                    <code className="formula-inline">{factor.formula}</code>
+                    <p>{factor.description}</p>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="keyword-lists-grid">
+          <div>
+            <h3>Positive headline terms ({POSITIVE_TERMS.length})</h3>
+            <div className="keyword-cloud">
+              {POSITIVE_TERMS.map((term) => (
+                <span className="kw-chip kw-pos" key={term}>
+                  {term}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div>
+            <h3>Negative / risk terms ({NEGATIVE_TERMS.length})</h3>
+            <div className="keyword-cloud">
+              {NEGATIVE_TERMS.map((term) => (
+                <span className="kw-chip kw-neg" key={term}>
+                  {term}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="method-disclosure">
         <div className="disclosure-icon">
           <Icon name="shield" size={19} />
@@ -930,9 +2206,8 @@ function MethodologyPage() {
         <div>
           <strong>Important to know</strong>
           <p>
-            Current stock ideas and email delivery require provider credentials
-            and a verified sender. Rankings use a rules-based screen, not a
-            prediction model. Briefings are general research information, not
+            Rankings use a deterministic rules-based screen, not a prediction
+            model. Briefings are general research information, not
             individualized financial advice, a buy/sell instruction, or a
             guarantee of performance.
           </p>

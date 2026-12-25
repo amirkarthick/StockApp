@@ -6,7 +6,9 @@ import {
   getBriefingId,
   saveBriefing,
 } from "./db.js";
-import { rankCandidates } from "./analysis.js";
+import { getArticleKey, scoreAllCandidates } from "./analysis.js";
+import { articleMatchesTicker } from "./company-names.js";
+import { MAX_CANDIDATE_POOL, MAX_NEWS_AGE_HOURS, MAX_SHORTLIST_SIZE } from "./methodology.js";
 import {
   getCompanyNews,
   getBenchmark,
@@ -77,7 +79,7 @@ async function buildBriefing(): Promise<DailyBriefing> {
   }
 
   const warnings: string[] = [];
-  const recentCutoff = Date.now() - 72 * 60 * 60 * 1000;
+  const recentCutoff = Date.now() - MAX_NEWS_AGE_HOURS * 60 * 60 * 1000;
   const toDate = new Date().toISOString().slice(0, 10);
   const fromDate = new Date(recentCutoff).toISOString().slice(0, 10);
   const newsBySymbol = new Map<string, MarketNews[]>();
@@ -106,11 +108,13 @@ async function buildBriefing(): Promise<DailyBriefing> {
       return;
     }
     const current = result.value.filter(
-      (article) => Date.parse(article.publishedAt) >= recentCutoff,
+      (article) =>
+        Date.parse(article.publishedAt) >= recentCutoff &&
+        articleMatchesTicker(symbol, article.headline, article.summary),
     );
     if (current.length > 0) {
       const deduplicated = new Map(
-        current.map((article) => [article.url, article]),
+        current.map((article) => [getArticleKey(article), article]),
       );
       newsBySymbol.set(symbol, [...deduplicated.values()]);
     }
@@ -126,7 +130,7 @@ async function buildBriefing(): Promise<DailyBriefing> {
       ([symbolA, articlesA], [symbolB, articlesB]) =>
         articlesB.length - articlesA.length || symbolA.localeCompare(symbolB),
     )
-    .slice(0, 15);
+    .slice(0, MAX_CANDIDATE_POOL);
   const quoteResults = await mapConcurrent(candidates, 5, ([symbol]) =>
     getQuote(symbol),
   );
@@ -164,7 +168,11 @@ async function buildBriefing(): Promise<DailyBriefing> {
   if (spyChange === undefined) {
     throw new Error("SPY benchmark is unavailable; daily stock ranking not generated.");
   }
-  const picks = rankCandidates(candidateInputs, 10, spyChange);
+  const { picks, summaries } = scoreAllCandidates(
+    candidateInputs,
+    MAX_SHORTLIST_SIZE,
+    spyChange,
+  );
   if (picks.length === 0) {
     warnings.push(
       "No stocks in the configured universe had both recent company-specific news and a valid quote above the research threshold.",
@@ -181,10 +189,11 @@ async function buildBriefing(): Promise<DailyBriefing> {
     generatedAt: new Date().toISOString(),
     dataAsOf,
     sourceCoverage:
-      `Finnhub general-market and company-news feeds plus quote endpoints; the screen checks ${config.stockUniverse.length} configured liquid U.S. stocks and ranks up to 15 news-covered candidates. Coverage is not exhaustive; daily percentage changes and timestamps are provider-reported. General market-news feed returned ${recentGeneralNews.length} recent headlines.`,
+      `Finnhub general-market and company-news feeds plus quote endpoints; the screen checks ${config.stockUniverse.length} configured liquid U.S. stocks and ranks up to ${MAX_CANDIDATE_POOL} news-covered candidates. Coverage is not exhaustive; daily percentage changes and timestamps are provider-reported. General market-news feed returned ${recentGeneralNews.length} recent headlines.`,
     marketSummary,
     benchmarks,
     picks,
+    candidates: summaries,
     warnings,
   };
 }

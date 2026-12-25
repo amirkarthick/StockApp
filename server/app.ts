@@ -7,6 +7,7 @@ import {
   deactivateSubscriber,
   findSubscriber,
   getLatestBriefing,
+  getRecentBriefings,
   savePendingSubscriber,
 } from "./db.js";
 import {
@@ -14,6 +15,7 @@ import {
   isEmailConfigured,
   isMarketConfigured,
 } from "./config.js";
+import { formatScheduleLabel } from "./methodology.js";
 import { sendVerificationEmail } from "./mail.js";
 import { runDailyBriefing } from "./jobs.js";
 
@@ -51,16 +53,42 @@ function htmlPage(title: string, message: string): string {
 
 app.get("/api/status", async (_request, response) => {
   const latest = await getLatestBriefing();
+  const scheduleLabel = formatScheduleLabel(
+    config.dailyCron,
+    config.scheduleTimeZone,
+  );
   response.json({
     marketProviderConfigured: isMarketConfigured,
     emailProviderConfigured: isEmailConfigured,
-    schedule: `${config.dailyCron} (${config.scheduleTimeZone})`,
+    schedule: scheduleLabel,
+    scheduleTimeZone: config.scheduleTimeZone,
+    universeCount: config.stockUniverse.length,
     lastGeneratedAt: latest?.generatedAt ?? null,
+    dataAsOf: latest?.dataAsOf ?? null,
   });
 });
 
 app.get("/api/briefings/latest", async (_request, response) => {
   response.json({ briefing: await getLatestBriefing() });
+});
+
+app.get("/api/briefings/history", async (request, response) => {
+  const rawLimit = Number(request.query.limit ?? 14);
+  const limit = Number.isFinite(rawLimit) ? Math.min(30, Math.max(1, rawLimit)) : 14;
+  const briefings = await getRecentBriefings(limit);
+  response.json({
+    history: briefings.map((briefing) => ({
+      date: briefing.date,
+      dataAsOf: briefing.dataAsOf,
+      picks: briefing.picks.map((pick) => ({
+        ticker: pick.ticker,
+        rank: pick.rank,
+        score: pick.score,
+        price: pick.price,
+        changePercent: pick.changePercent,
+      })),
+    })),
+  });
 });
 
 app.post("/api/subscriptions", subscribeLimiter, async (request, response) => {
@@ -125,7 +153,7 @@ app.get("/api/subscriptions/verify", async (request, response) => {
     .send(
       htmlPage(
         "Subscription confirmed",
-        "You are subscribed to one weekday Marketbrief email. You can unsubscribe using the link in any briefing.",
+        `You are subscribed to Marketbrief emails (${formatScheduleLabel(config.dailyCron, config.scheduleTimeZone)}). You can unsubscribe using the link in any briefing.`,
       ),
     );
 });

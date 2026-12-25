@@ -1,68 +1,93 @@
-import type { MarketNews, MarketQuote, StockPick } from "./types.js";
-
-const positiveTerms = [
-  "beats",
-  "beat",
-  "growth",
-  "record",
-  "upgrade",
-  "upgraded",
-  "raises",
-  "raised",
-  "surge",
-  "surges",
-  "strong",
-  "profit",
-  "profits",
-  "approval",
-  "approved",
-  "partnership",
-  "buyback",
-  "bullish",
-  "outperform",
-];
-
-const negativeTerms = [
-  "misses",
-  "missed",
-  "downgrade",
-  "downgraded",
-  "cuts",
-  "cut",
-  "probe",
-  "investigation",
-  "lawsuit",
-  "recall",
-  "warning",
-  "weak",
-  "loss",
-  "losses",
-  "layoffs",
-  "decline",
-  "drops",
-  "plunge",
-  "bearish",
-  "underperform",
-];
+import {
+  articleMatchesTicker,
+  getCompanySector,
+} from "./company-names.js";
+import {
+  computeRoundedSpread,
+  NEGATIVE_TERMS,
+  POSITIVE_TERMS,
+  roundOneDecimal,
+  SCORE_THRESHOLD,
+  SCORING_WEIGHTS,
+} from "./methodology.js";
+import type {
+  CandidateSummary,
+  MarketNews,
+  MarketQuote,
+  ScoreBreakdown,
+  StockPick,
+} from "./types.js";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function classifyTone(
-  articles: MarketNews[],
-): { tone: StockPick["newsTone"]; score: number; negativeCount: number } {
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function findMatchingTerms(text: string, terms: readonly string[]): string[] {
+  const lower = text.toLowerCase();
+  const matched: string[] = [];
+  for (const term of terms) {
+    const regex = new RegExp(`\\b${escapeRegExp(term)}\\b`, "i");
+    if (regex.test(lower)) matched.push(term);
+  }
+  return matched;
+}
+
+export function getArticleKey(article: {
+  url: string;
+  headline: string;
+}): string {
+  try {
+    const parsed = new URL(article.url);
+    const id = parsed.searchParams.get("id");
+    if (id) return `id:${id}`;
+    return `url:${parsed.hostname.toLowerCase()}${parsed.pathname.toLowerCase()}`;
+  } catch {
+    return `headline:${article.headline.trim().toLowerCase().replace(/\s+/g, " ")}`;
+  }
+}
+
+function classifyTone(articles: MarketNews[]): {
+  tone: StockPick["newsTone"];
+  score: number;
+  positiveMatches: string[];
+  negativeMatches: string[];
+  negativeHeadline?: string;
+} {
   let positiveCount = 0;
   let negativeCount = 0;
+  const positiveMatchesSet = new Set<string>();
+  const negativeMatchesSet = new Set<string>();
+  let negativeHeadline: string | undefined;
 
   for (const article of articles) {
-    const text = `${article.headline} ${article.summary}`.toLowerCase();
-    positiveCount += positiveTerms.filter((term) => text.includes(term)).length;
-    negativeCount += negativeTerms.filter((term) => text.includes(term)).length;
+    const text = `${article.headline} ${article.summary}`;
+    const pos = findMatchingTerms(text, POSITIVE_TERMS);
+    const neg = findMatchingTerms(text, NEGATIVE_TERMS);
+    positiveCount += pos.length;
+    negativeCount += neg.length;
+    pos.forEach((t) => positiveMatchesSet.add(t));
+    neg.forEach((t) => negativeMatchesSet.add(t));
+    if (neg.length > 0 && !negativeHeadline) {
+      negativeHeadline = article.headline;
+    }
   }
 
   const total = positiveCount + negativeCount;
-  if (total === 0) return { tone: "neutral", score: 50, negativeCount };
+  const positiveMatches = [...positiveMatchesSet];
+  const negativeMatches = [...negativeMatchesSet];
+  if (total === 0) {
+    return {
+      tone: "neutral",
+      score: 50,
+      positiveMatches,
+      negativeMatches,
+      negativeHeadline,
+    };
+  }
 
   const score = clamp(
     50 + ((positiveCount - negativeCount) / total) * 38,
@@ -75,7 +100,13 @@ function classifyTone(
       : negativeCount > positiveCount
         ? "negative"
         : "mixed";
-  return { tone, score, negativeCount };
+  return { tone, score, positiveMatches, negativeMatches, negativeHeadline };
+}
+
+function shortenHeadline(headline: string, maxLength = 78): string {
+  const cleaned = headline.trim();
+  if (cleaned.length <= maxLength) return cleaned;
+  return `${cleaned.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
 export function scoreCandidate(
@@ -93,49 +124,98 @@ export function scoreCandidate(
     return null;
   }
 
-  const tone = classifyTone(articles);
-  const relativeChangePercent = quote.changePercent - marketChangePercent;
-  const marketScore = clamp(50 + relativeChangePercent * 4, 0, 100);
-  const coverageScore = clamp(45 + articles.length * 8, 45, 100);
+  // Filter to directly matching articles when any exist; otherwise keep empty and skip
+  const directArticles = articles.filter((article) =>
+    articleMatchesTicker(ticker, article.headline, article.summary),
+  );
+  const relevantArticles = directArticles.length > 0 ? directArticles : [];
+  if (relevantArticles.length === 0) {
+    return null;
+  }
+
+  const tone = classifyTone(relevantArticles);
+  const stockRounded = roundOneDecimal(quote.changePercent);
+  const spyRounded = roundOneDecimal(marketChangePercent);
+  const relativeChangePercent = computeRoundedSpread(
+    quote.changePercent,
+    marketChangePercent,
+  );
+  const rawRelative = quote.changePercent - marketChangePercent;
+  const marketScore = clamp(50 + rawRelative * 4, 0, 100);
+  const coverageScore = clamp(45 + relevantArticles.length * 8, 45, 100);
   const score = Math.round(
-    tone.score * 0.5 + marketScore * 0.35 + coverageScore * 0.15,
+    tone.score * SCORING_WEIGHTS.tone +
+      marketScore * SCORING_WEIGHTS.market +
+      coverageScore * SCORING_WEIGHTS.coverage,
   );
 
+  const scoreBreakdown: ScoreBreakdown = {
+    toneScore: Math.round(tone.score),
+    marketScore: Math.round(marketScore),
+    coverageScore: Math.round(coverageScore),
+    positiveMatches: tone.positiveMatches,
+    negativeMatches: tone.negativeMatches,
+    articleCount: relevantArticles.length,
+  };
+
   const reasons = [
-    `${articles.length} recent provider-matched headline${articles.length === 1 ? "" : "s"}; simple keyword tone is ${tone.tone}.`,
-    `The latest quote shows a ${quote.changePercent >= 0 ? "+" : ""}${quote.changePercent.toFixed(1)}% daily move versus SPY at ${marketChangePercent >= 0 ? "+" : ""}${marketChangePercent.toFixed(1)}%.`,
-    `Relative daily performance is ${relativeChangePercent >= 0 ? "+" : ""}${relativeChangePercent.toFixed(1)} percentage points versus SPY.`,
+    `${relevantArticles.length} directly matched recent headline${relevantArticles.length === 1 ? "" : "s"}; keyword tone is ${tone.tone}${tone.positiveMatches.length > 0 ? ` (${tone.positiveMatches.slice(0, 3).join(", ")})` : ""}.`,
+    `Latest quote shows a ${stockRounded >= 0 ? "+" : ""}${stockRounded.toFixed(1)}% daily move versus SPY at ${spyRounded >= 0 ? "+" : ""}${spyRounded.toFixed(1)}%.`,
+    `Relative daily spread is ${relativeChangePercent >= 0 ? "+" : ""}${relativeChangePercent.toFixed(1)} pp versus SPY.`,
   ];
-  const risks = [
-    ...(tone.negativeCount > 0
-      ? ["Recent coverage contains negative or contrary headline terms; review the linked articles."]
-      : []),
-    ...(quote.changePercent < -5
-      ? ["The latest reported daily price move is sharply negative and may signal elevated risk."]
-      : []),
-    ...(Math.abs(relativeChangePercent) > 5
-      ? ["The stock's daily move differs materially from the broad-market benchmark."]
-      : []),
-  ];
+
+  const risks: string[] = [];
+  if (tone.negativeMatches.length > 0) {
+    const terms = tone.negativeMatches
+      .slice(0, 3)
+      .map((term) => `"${term}"`)
+      .join(", ");
+    const snippet = tone.negativeHeadline
+      ? ` — e.g., "${shortenHeadline(tone.negativeHeadline)}"`
+      : "";
+    risks.push(`Contrary headline signal (${terms})${snippet}.`);
+  }
+  if (quote.changePercent < -5) {
+    risks.push(
+      `Sharp single-day decline of ${stockRounded.toFixed(1)}% signals elevated downside volatility.`,
+    );
+  } else if (relativeChangePercent < 0) {
+    risks.push(
+      `Trailed SPY by ${Math.abs(relativeChangePercent).toFixed(1)} pp in the latest session despite news interest.`,
+    );
+  }
+  if (Math.abs(relativeChangePercent) > 5) {
+    risks.push(
+      `Move diverged sharply (${relativeChangePercent >= 0 ? "+" : ""}${relativeChangePercent.toFixed(1)} pp) from the broad market.`,
+    );
+  }
+  if (relevantArticles.length <= 2) {
+    risks.push(
+      `Thin coverage (${relevantArticles.length} direct headline${relevantArticles.length === 1 ? "" : "s"}); signal rests on limited reporting.`,
+    );
+  }
   if (risks.length === 0) {
     risks.push(
-      "This rules-based screen does not evaluate valuation, suitability, or future returns.",
+      "Screens headline tone and daily momentum only — does not evaluate valuation, earnings quality, or suitability.",
     );
   }
 
   return {
     rank: 0,
     ticker,
+    sector: getCompanySector(ticker),
     price: quote.price,
+    previousClose: quote.previousClose,
     priceAsOf: quote.asOf,
     score,
     scoreLabel: "Research signal score — not a probability",
+    scoreBreakdown,
     changePercent: quote.changePercent,
     relativeChangePercent,
     newsTone: tone.tone,
     reasons,
     risks,
-    articles: [...articles]
+    articles: [...relevantArticles]
       .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))
       .slice(0, 4)
       .map(({ headline, source, url, publishedAt }) => ({
@@ -147,6 +227,71 @@ export function scoreCandidate(
   };
 }
 
+export function deduplicatePickArticles(picks: StockPick[]): StockPick[] {
+  const seenKeys = new Set<string>();
+  return picks.map((pick) => {
+    const uniqueArticles = pick.articles.filter((article) => {
+      const key = getArticleKey(article);
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    });
+    return {
+      ...pick,
+      articles: uniqueArticles,
+    };
+  });
+}
+
+export function scoreAllCandidates(
+  candidates: Array<{
+    ticker: string;
+    quote: MarketQuote;
+    articles: MarketNews[];
+  }>,
+  limit = 10,
+  marketChangePercent = 0,
+): { picks: StockPick[]; summaries: CandidateSummary[] } {
+  const scored = candidates
+    .map((candidate) =>
+      scoreCandidate(
+        candidate.ticker,
+        candidate.quote,
+        candidate.articles,
+        marketChangePercent,
+      ),
+    )
+    .filter((pick): pick is StockPick => pick !== null)
+    .sort((a, b) => b.score - a.score || a.ticker.localeCompare(b.ticker));
+
+  const qualifying = scored.filter((pick) => pick.score >= SCORE_THRESHOLD);
+  const picks = deduplicatePickArticles(
+    qualifying
+      .slice(0, limit)
+      .map((pick, index) => ({ ...pick, rank: index + 1 })),
+  );
+  const pickedTickers = new Set(picks.map((pick) => pick.ticker));
+
+  const summaries: CandidateSummary[] = scored.map((item) => ({
+    ticker: item.ticker,
+    sector: item.sector ?? getCompanySector(item.ticker),
+    price: item.price,
+    previousClose: item.previousClose,
+    changePercent: item.changePercent,
+    relativeChangePercent: item.relativeChangePercent,
+    score: item.score,
+    newsTone: item.newsTone,
+    articleCount: item.scoreBreakdown?.articleCount ?? item.articles.length,
+    status: pickedTickers.has(item.ticker)
+      ? "picked"
+      : item.score >= SCORE_THRESHOLD
+        ? "outside-top-10"
+        : "below-threshold",
+  }));
+
+  return { picks, summaries };
+}
+
 export function rankCandidates(
   candidates: Array<{
     ticker: string;
@@ -156,17 +301,5 @@ export function rankCandidates(
   limit = 10,
   marketChangePercent = 0,
 ): StockPick[] {
-  return candidates
-    .map((candidate) =>
-      scoreCandidate(
-        candidate.ticker,
-        candidate.quote,
-        candidate.articles,
-        marketChangePercent,
-      ),
-    )
-    .filter((pick): pick is StockPick => pick !== null && pick.score >= 55)
-    .sort((a, b) => b.score - a.score || a.ticker.localeCompare(b.ticker))
-    .slice(0, limit)
-    .map((pick, index) => ({ ...pick, rank: index + 1 }));
+  return scoreAllCandidates(candidates, limit, marketChangePercent).picks;
 }

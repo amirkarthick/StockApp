@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rankCandidates, scoreCandidate } from "./analysis.js";
+import { formatScheduleLabel } from "./methodology.js";
 import type { MarketNews, MarketQuote } from "./types.js";
 
 function quote(symbol: string, changePercent: number): MarketQuote {
@@ -13,12 +14,16 @@ function quote(symbol: string, changePercent: number): MarketQuote {
   };
 }
 
-function article(ticker: string, headline: string): MarketNews {
+function article(
+  ticker: string,
+  headline: string,
+  url = "https://finnhub.io/api/news?id=story-1",
+): MarketNews {
   return {
     headline,
     summary: "",
     source: "Example News",
-    url: "https://example.com/story",
+    url,
     publishedAt: "2026-01-25T12:00:00.000Z",
     related: [ticker],
   };
@@ -30,7 +35,7 @@ test("does not rank a ticker without recent related news or a valid quote", () =
     scoreCandidate(
       "ABC",
       { ...quote("ABC", 2), price: 0 },
-      [article("ABC", "Growth")],
+      [article("ABC", "ABC reports growth")],
     ),
     null,
   );
@@ -38,8 +43,8 @@ test("does not rank a ticker without recent related news or a valid quote", () =
 
 test("combines news and market signals and attaches evidence-backed reasons", () => {
   const pick = scoreCandidate("ABC", quote("ABC", 6), [
-    article("ABC", "Company reports record growth"),
-    article("ABC", "Analysts upgrade strong outlook"),
+    article("ABC", "ABC reports record growth", "https://example.com/1"),
+    article("ABC", "Analysts upgrade ABC strong outlook", "https://example.com/2"),
   ]);
 
   assert.ok(pick);
@@ -47,6 +52,8 @@ test("combines news and market signals and attaches evidence-backed reasons", ()
   assert.equal(pick.articles.length, 2);
   assert.equal(pick.reasons.length, 3);
   assert.ok(pick.score >= 0 && pick.score <= 100);
+  assert.ok(pick.scoreBreakdown);
+  assert.equal(pick.scoreBreakdown.toneScore > 50, true);
 });
 
 test("ranks highest-scoring candidates and caps the result count", () => {
@@ -55,12 +62,12 @@ test("ranks highest-scoring candidates and caps the result count", () => {
       {
         ticker: "AAA",
         quote: quote("AAA", -12),
-        articles: [article("AAA", "Company misses estimates, reports losses")],
+        articles: [article("AAA", "AAA misses estimates, reports losses", "https://example.com/a")],
       },
       {
         ticker: "BBB",
         quote: quote("BBB", 8),
-        articles: [article("BBB", "Company beats estimates with record growth")],
+        articles: [article("BBB", "BBB beats estimates with record growth", "https://example.com/b")],
       },
     ],
     1,
@@ -77,7 +84,7 @@ test("does not force weak negative candidates into the shortlist", () => {
       ticker: "RISK",
       quote: quote("RISK", -15),
       articles: [
-        article("RISK", "Company misses estimates after regulatory probe"),
+        article("RISK", "RISK misses estimates after regulatory probe"),
       ],
     },
   ]);
@@ -86,7 +93,7 @@ test("does not force weak negative candidates into the shortlist", () => {
 });
 
 test("scores momentum relative to the broad-market benchmark", () => {
-  const marketNews = [article("ABC", "Company reports record growth")];
+  const marketNews = [article("ABC", "ABC reports record growth")];
   const withFlatMarket = scoreCandidate("ABC", quote("ABC", 6), marketNews, 0);
   const withRisingMarket = scoreCandidate("ABC", quote("ABC", 6), marketNews, 10);
 
@@ -94,4 +101,91 @@ test("scores momentum relative to the broad-market benchmark", () => {
   assert.ok(withRisingMarket);
   assert.ok(withFlatMarket.score > withRisingMarket.score);
   assert.match(withRisingMarket.reasons[1] ?? "", /versus SPY at \+10\.0%/);
+});
+
+test("computes spread from rounded values to prevent rounding discrepancies", () => {
+  // GS +0.44% -> displays +0.4%, SPY +0.76% -> displays +0.8%, spread should be -0.4 pp (not -0.3 pp)
+  const gs = scoreCandidate(
+    "GS",
+    quote("GS", 0.44),
+    [article("GS", "Goldman Sachs beats profit outlook")],
+    0.76,
+  );
+  assert.ok(gs);
+  assert.equal(gs.relativeChangePercent, -0.4);
+  assert.match(gs.reasons[2] ?? "", /-0\.4 pp versus SPY/);
+
+  // AAPL +0.94% -> displays +0.9%, SPY +0.76% -> displays +0.8%, spread should be +0.1 pp (not +0.2 pp)
+  const aapl = scoreCandidate(
+    "AAPL",
+    quote("AAPL", 0.94),
+    [article("AAPL", "Apple surges on strong iPhone demand")],
+    0.76,
+  );
+  assert.ok(aapl);
+  assert.equal(aapl.relativeChangePercent, 0.1);
+  assert.match(aapl.reasons[2] ?? "", /\+0\.1 pp versus SPY/);
+});
+
+test("filters tangential articles and deduplicates by article ID across picks", () => {
+  const sharedUrl = "https://finnhub.io/api/news?id=shared-apple-1";
+  const picks = rankCandidates([
+    {
+      ticker: "AAPL",
+      quote: quote("AAPL", 3),
+      articles: [
+        article("AAPL", "Apple reclaims most valuable company title", sharedUrl),
+        article("AAPL", "Apple raises iPhone production outlook", "https://finnhub.io/api/news?id=aapl-2"),
+      ],
+    },
+    {
+      ticker: "MSFT",
+      quote: quote("MSFT", 2.5),
+      articles: [
+        // Shares the exact same article ID (mentions Microsoft and Apple)
+        article("MSFT", "Apple reclaims most valuable company title ahead of Microsoft", sharedUrl),
+        article("MSFT", "Microsoft Azure posts strong growth", "https://finnhub.io/api/news?id=msft-2"),
+      ],
+    },
+    {
+      ticker: "MRK",
+      quote: quote("MRK", 1),
+      articles: [
+        // Tangential Eli Lilly article should not match MRK
+        article("MRK", "Eli Lilly expands Mounjaro manufacturing plant", "https://finnhub.io/api/news?id=lly-1"),
+      ],
+    },
+  ]);
+
+  assert.equal(picks.some((p) => p.ticker === "MRK"), false);
+  const allUrls = picks.flatMap((p) => p.articles.map((a) => a.url));
+  assert.equal(allUrls.filter((u) => u === sharedUrl).length, 1);
+});
+
+test("cites specific negative keyword trigger and headline snippet in risks", () => {
+  const pick = scoreCandidate("NVDA", quote("NVDA", 2), [
+    article("NVDA", "NVIDIA surges on strong record growth", "https://example.com/1"),
+    article("NVDA", "NVIDIA faces supply warning after analyst downgrade", "https://example.com/2"),
+  ]);
+
+  assert.ok(pick);
+  assert.equal(
+    pick.risks.some((r) => r.includes("warning") || r.includes("downgrade")),
+    true,
+  );
+  assert.equal(
+    pick.risks.some((r) => r.includes("Recent coverage contains negative or contrary headline terms")),
+    false,
+  );
+});
+
+test("formats cron schedule into plain English", () => {
+  assert.equal(
+    formatScheduleLabel("0 8,13,18 * * 1-5", "America/New_York"),
+    "Weekdays at 8:00 AM, 1:00 PM, and 6:00 PM ET",
+  );
+  assert.equal(
+    formatScheduleLabel("0 8 * * 1-5", "America/New_York"),
+    "Weekdays at 8:00 AM ET",
+  );
 });

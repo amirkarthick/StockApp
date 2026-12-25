@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import { config, isEmailConfigured } from "./config.js";
 import { getCompanyName } from "./company-names.js";
+import { formatScheduleLabel } from "./methodology.js";
 import type { DailyBriefing } from "./types.js";
 
 let resendClient: Resend | undefined;
@@ -65,14 +66,15 @@ export async function sendVerificationEmail(
   verificationToken: string,
 ): Promise<void> {
   const link = `${config.appBaseUrl}/api/subscriptions/verify?token=${encodeURIComponent(verificationToken)}`;
+  const scheduleLabel = formatScheduleLabel(config.dailyCron, config.scheduleTimeZone);
   await sendEmail({
     to: email,
     subject: "Confirm your Marketbrief subscription",
-    text: `Confirm your weekday Marketbrief email subscription: ${link}\n\nIf you did not request this, ignore this message.`,
+    text: `Confirm your Marketbrief email subscription (${scheduleLabel}): ${link}\n\nIf you did not request this, ignore this message.`,
     html: `
       <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#24342b">
         <h1 style="font-size:24px">Confirm your Marketbrief subscription</h1>
-        <p>Click below to confirm one weekday email with up to 10 evidence-backed U.S. stock research ideas.</p>
+        <p>Click below to confirm your Marketbrief research briefing emails (${escapeHtml(scheduleLabel)}) with up to 10 evidence-backed U.S. stock ideas.</p>
         <p><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 18px;background:#326d52;color:#fff;text-decoration:none;border-radius:6px">Confirm subscription</a></p>
         <p style="color:#69766e;font-size:13px">This briefing is informational, not individualized financial advice. If you did not request it, ignore this message.</p>
       </div>`,

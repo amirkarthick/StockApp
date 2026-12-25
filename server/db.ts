@@ -28,6 +28,10 @@ export async function getLatestBriefing(): Promise<DailyBriefing | null> {
   return (await getAdapter()).getLatestBriefing();
 }
 
+export async function getRecentBriefings(limit = 14): Promise<DailyBriefing[]> {
+  return (await getAdapter()).getRecentBriefings(limit);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   return (await getAdapter()).getBriefingId(date);
 }

@@ -77,6 +77,18 @@ export async function getLatestBriefing(): Promise<DailyBriefing | null> {
   return typeof payload === "string" ? (JSON.parse(payload) as DailyBriefing) : null;
 }
 
+export async function getRecentBriefings(limit = 14): Promise<DailyBriefing[]> {
+  await ensureSchema();
+  const safeLimit = Math.max(1, Math.min(30, Math.floor(limit)));
+  const rows = await sql`
+    SELECT payload_json FROM briefings ORDER BY date DESC LIMIT ${safeLimit}
+  `;
+  return rows
+    .map((row) => row.payload_json)
+    .filter((payload): payload is string => typeof payload === "string")
+    .map((payload) => JSON.parse(payload) as DailyBriefing);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   await ensureSchema();
   const rows = await sql`SELECT id FROM briefings WHERE date = ${date}`;
