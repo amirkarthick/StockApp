@@ -78,3 +78,45 @@ export interface DailyBriefing {
   candidates?: CandidateSummary[];
   warnings: string[];
 }
+
+export interface EarningsQuarter {
+  period: string;
+  quarter: number | null;
+  year: number | null;
+  actual: number | null;
+  estimate: number | null;
+  surprisePercent: number | null;
+}
+
+export interface UpcomingEarnings {
+  date: string;
+  daysAway: number;
+  hour: string | null;
+  epsEstimate: number | null;
+}
+
+export interface StockResearchMetrics {
+  symbol: string;
+  fetchedAt: string;
+  marketCapMillions: number | null;
+  peTtm: number | null;
+  forwardPe: number | null;
+  psTtm: number | null;
+  dividendYield: number | null;
+  revenueGrowthYoy: number | null;
+  netMarginTtm: number | null;
+  roeTtm: number | null;
+  debtToEquity: number | null;
+  beta: number | null;
+  week52High: number | null;
+  week52Low: number | null;
+  ma50: number | null;
+  ma200: number | null;
+  return5d: number | null;
+  return13w: number | null;
+  return26w: number | null;
+  returnYtd: number | null;
+  return52w: number | null;
+  earningsHistory: EarningsQuarter[];
+  nextEarnings: UpcomingEarnings | null;
+}

@@ -25,6 +25,7 @@ import {
 } from "./config.js";
 import { formatScheduleLabel } from "./methodology.js";
 import { sendDailyBriefingEmail, sendVerificationEmail } from "./mail.js";
+import { getStockResearchMetrics } from "./providers/finnhub.js";
 import { runDailyBriefing } from "./jobs.js";
 
 const app = express();
@@ -78,6 +79,29 @@ app.get("/api/status", async (_request, response) => {
 
 app.get("/api/briefings/latest", async (_request, response) => {
   response.json({ briefing: await getLatestBriefing() });
+});
+
+app.get("/api/stocks/metrics", async (request, response) => {
+  const symbol =
+    typeof request.query.symbol === "string"
+      ? request.query.symbol.trim().toUpperCase()
+      : "";
+  if (!/^[A-Z.]{1,10}$/.test(symbol)) {
+    response.status(400).json({ error: "Enter a valid stock symbol." });
+    return;
+  }
+  if (!isMarketConfigured) {
+    response.status(503).json({ error: "Market data provider not configured." });
+    return;
+  }
+  try {
+    const metrics = await getStockResearchMetrics(symbol);
+    response.json({ metrics });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not load stock metrics.";
+    response.status(502).json({ error: message });
+  }
 });
 
 app.get("/api/briefings/history", async (request, response) => {

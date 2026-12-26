@@ -19,7 +19,16 @@ import {
   SCORING_FACTORS,
   SCORING_WEIGHTS,
 } from "../server/methodology.js";
-import type { DailyBriefing, StockPick } from "../server/types.js";
+import type {
+  DailyBriefing,
+  StockPick,
+  StockResearchMetrics,
+} from "../server/types.js";
+import {
+  CompareModal,
+  DecisionToolsPanel,
+  ResearchMetricsPanel,
+} from "./ResearchPanels";
 import {
   extractDomain,
   formatEtDate,
@@ -326,6 +335,8 @@ function App() {
   );
   const [watchlistNotice, setWatchlistNotice] = useState("");
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [compareTickers, setCompareTickers] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
   // Sync URL navigation (Back/Forward)
@@ -463,6 +474,19 @@ function App() {
         ? current.filter((item) => item !== normalized)
         : [...current, normalized],
     );
+  }
+
+  function toggleCompare(symbol: string) {
+    const normalized = symbol.trim().toUpperCase();
+    setCompareTickers((current) => {
+      if (current.includes(normalized)) {
+        return current.filter((item) => item !== normalized);
+      }
+      if (current.length >= 3) {
+        return [...current.slice(1), normalized];
+      }
+      return [...current, normalized];
+    });
   }
 
   const spyChange = briefing?.benchmarks.find(
@@ -698,6 +722,7 @@ function App() {
             apiError={apiError}
             apiStatus={apiStatus}
             briefing={briefing}
+            compareTickers={compareTickers}
             dateLabel={dateLabel}
             email={email}
             notice={notice}
@@ -706,6 +731,7 @@ function App() {
             onNavigate={navigate}
             onOpenTicker={openTickerDrawer}
             onSubscribe={handleSubscribe}
+            onToggleCompare={toggleCompare}
             onToggleWatchlist={toggleWatchlist}
             picks={normalizedPicks}
             scheduleLabel={scheduleLabel}
@@ -741,6 +767,57 @@ function App() {
         {page === "methodology" && <MethodologyPage />}
       </main>
 
+      {compareTickers.length > 0 && !compareOpen && (
+        <div className="compare-bar" role="region" aria-label="Compare selected stocks">
+          <div className="compare-bar-chips">
+            {compareTickers.map((symbol) => (
+              <span className="compare-bar-chip" key={symbol}>
+                {symbol}
+                <button
+                  aria-label={`Remove ${symbol} from comparison`}
+                  onClick={() => toggleCompare(symbol)}
+                  type="button"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          <div className="compare-bar-actions">
+            <button
+              className="compare-clear-btn"
+              onClick={() => setCompareTickers([])}
+              type="button"
+            >
+              Clear
+            </button>
+            <button
+              className="compare-go-btn"
+              onClick={() => setCompareOpen(true)}
+              type="button"
+            >
+              Compare ({compareTickers.length})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {compareOpen && compareTickers.length > 0 && (
+        <CompareModal
+          onClose={() => setCompareOpen(false)}
+          onOpenTicker={openTickerDrawer}
+          onRemove={(symbol) => {
+            setCompareTickers((current) => {
+              const next = current.filter((item) => item !== symbol);
+              if (next.length === 0) setCompareOpen(false);
+              return next;
+            });
+          }}
+          picks={normalizedPicks}
+          tickers={compareTickers}
+        />
+      )}
+
       {selectedTicker && (
         <TickerDetailDrawer
           candidate={drawerCandidate}
@@ -773,6 +850,8 @@ function Overview({
   onSubscribe,
   onNavigate,
   onToggleWatchlist,
+  onToggleCompare,
+  compareTickers,
   onOpenTicker,
 }: {
   dateLabel: string;
@@ -786,10 +865,12 @@ function Overview({
   apiError: string;
   scheduleLabel: string;
   watchlist: string[];
+  compareTickers: string[];
   onEmailChange: (value: string) => void;
   onSubscribe: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   onNavigate: (page: Page) => void;
   onToggleWatchlist: (symbol: string) => void;
+  onToggleCompare: (symbol: string) => void;
   onOpenTicker: (symbol: string) => void;
 }) {
   const greeting = getTimeOfDayGreeting();
@@ -1224,9 +1305,11 @@ function Overview({
                       {filteredPicks.map((pick) => (
                         <StockPickCard
                           expanded={expandedTickers.has(pick.ticker)}
+                          isCompared={compareTickers.includes(pick.ticker)}
                           isWatched={watchlist.includes(pick.ticker)}
                           key={pick.ticker}
                           onOpenDetail={() => onOpenTicker(pick.ticker)}
+                          onToggleCompare={() => onToggleCompare(pick.ticker)}
                           onToggleExpand={() => toggleCardExpanded(pick.ticker)}
                           onToggleWatchlist={() =>
                             onToggleWatchlist(pick.ticker)
@@ -1512,15 +1595,19 @@ function StockPickCard({
   pick,
   expanded,
   isWatched,
+  isCompared,
   onToggleExpand,
   onToggleWatchlist,
+  onToggleCompare,
   onOpenDetail,
 }: {
   pick: StockPick;
   expanded: boolean;
   isWatched: boolean;
+  isCompared: boolean;
   onToggleExpand: () => void;
   onToggleWatchlist: () => void;
+  onToggleCompare: () => void;
   onOpenDetail: () => void;
 }) {
   const companyName = getCompanyName(pick.ticker);
@@ -1587,11 +1674,18 @@ function StockPickCard({
         </div>
         <div className="stock-score-actions">
           <button
+            className={`card-inline-action ${isCompared ? "active-compare" : ""}`}
+            onClick={onToggleCompare}
+            type="button"
+          >
+            {isCompared ? "Comparing ✓" : "+ Compare"}
+          </button>
+          <button
             className="card-inline-action"
             onClick={onOpenDetail}
             type="button"
           >
-            Breakdown
+            Research
           </button>
           <button
             aria-expanded={expanded}
@@ -1691,6 +1785,41 @@ function TickerDetailDrawer({
   const changePercent = pick?.changePercent ?? candidate?.changePercent;
   const relative = pick?.relativeChangePercent ?? candidate?.relativeChangePercent;
   const score = pick?.score ?? candidate?.score;
+
+  const [metrics, setMetrics] = useState<StockResearchMetrics | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function loadMetrics() {
+      setMetricsLoading(true);
+      setMetricsError("");
+      try {
+        const res = await fetch(
+          `/api/stocks/metrics?symbol=${encodeURIComponent(ticker)}`,
+        );
+        if (!res.ok) throw new Error("Fundamentals currently unavailable.");
+        const data = (await res.json()) as { metrics?: StockResearchMetrics };
+        if (active) setMetrics(data.metrics ?? null);
+      } catch (err) {
+        if (active) {
+          setMetrics(null);
+          setMetricsError(
+            err instanceof Error
+              ? err.message
+              : "Fundamentals currently unavailable.",
+          );
+        }
+      } finally {
+        if (active) setMetricsLoading(false);
+      }
+    }
+    void loadMetrics();
+    return () => {
+      active = false;
+    };
+  }, [ticker]);
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -1798,6 +1927,20 @@ function TickerDetailDrawer({
               />
             </div>
           )}
+
+          <ResearchMetricsPanel
+            currentPrice={price}
+            error={metricsError}
+            loading={metricsLoading}
+            metrics={metrics}
+          />
+
+          <DecisionToolsPanel
+            currentPrice={price}
+            metrics={metrics}
+            pick={pick}
+            ticker={ticker}
+          />
 
           {pick?.scoreBreakdown && (
             <section className="drawer-section">

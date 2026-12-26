@@ -1,5 +1,12 @@
 import { config } from "../config.js";
-import type { Benchmark, MarketNews, MarketQuote } from "../types.js";
+import type {
+  Benchmark,
+  EarningsQuarter,
+  MarketNews,
+  MarketQuote,
+  StockResearchMetrics,
+  UpcomingEarnings,
+} from "../types.js";
 
 const baseUrl = "https://finnhub.io/api/v1";
 
@@ -129,4 +136,140 @@ export async function getBenchmark(symbol: string): Promise<Benchmark> {
     changePercent: quote.changePercent,
     asOf: quote.asOf,
   };
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+interface RawMetricResponse {
+  metric?: Record<string, unknown>;
+}
+
+interface RawEarningsItem {
+  period?: string;
+  quarter?: number;
+  year?: number;
+  actual?: number;
+  estimate?: number;
+  surprisePercent?: number;
+}
+
+interface RawCalendarResponse {
+  earningsCalendar?: Array<{
+    date?: string;
+    hour?: string;
+    epsEstimate?: number;
+  }>;
+}
+
+const researchCache = new Map<
+  string,
+  { expiresAt: number; data: StockResearchMetrics }
+>();
+const RESEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export async function getStockResearchMetrics(
+  symbol: string,
+): Promise<StockResearchMetrics> {
+  const normalized = symbol.trim().toUpperCase();
+  const cached = researchCache.get(normalized);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  const today = new Date();
+  const fromDate = today.toISOString().slice(0, 10);
+  const toDate = new Date(today.getTime() + 90 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const [metricResult, earningsResult, calendarResult] =
+    await Promise.allSettled([
+      request<RawMetricResponse>(
+        `/stock/metric?symbol=${encodeURIComponent(normalized)}&metric=all`,
+      ),
+      request<RawEarningsItem[]>(
+        `/stock/earnings?symbol=${encodeURIComponent(normalized)}&limit=4`,
+      ),
+      request<RawCalendarResponse>(
+        `/calendar/earnings?symbol=${encodeURIComponent(normalized)}&from=${fromDate}&to=${toDate}`,
+      ),
+    ]);
+
+  const m =
+    metricResult.status === "fulfilled" && metricResult.value?.metric
+      ? metricResult.value.metric
+      : {};
+
+  const earningsHistory: EarningsQuarter[] =
+    earningsResult.status === "fulfilled" && Array.isArray(earningsResult.value)
+      ? earningsResult.value
+          .slice(0, 4)
+          .map((item) => ({
+            period: typeof item.period === "string" ? item.period : "",
+            quarter: asNumber(item.quarter),
+            year: asNumber(item.year),
+            actual: asNumber(item.actual),
+            estimate: asNumber(item.estimate),
+            surprisePercent: asNumber(item.surprisePercent),
+          }))
+          .reverse()
+      : [];
+
+  let nextEarnings: UpcomingEarnings | null = null;
+  if (
+    calendarResult.status === "fulfilled" &&
+    Array.isArray(calendarResult.value?.earningsCalendar)
+  ) {
+    const upcoming = calendarResult.value.earningsCalendar
+      .filter((item) => typeof item.date === "string" && item.date >= fromDate)
+      .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""))[0];
+    if (upcoming?.date) {
+      const targetMs = Date.parse(`${upcoming.date}T00:00:00Z`);
+      const todayMs = Date.parse(`${fromDate}T00:00:00Z`);
+      const daysAway = Math.max(
+        0,
+        Math.round((targetMs - todayMs) / (24 * 60 * 60 * 1000)),
+      );
+      nextEarnings = {
+        date: upcoming.date,
+        daysAway,
+        hour: typeof upcoming.hour === "string" ? upcoming.hour : null,
+        epsEstimate: asNumber(upcoming.epsEstimate),
+      };
+    }
+  }
+
+  const data: StockResearchMetrics = {
+    symbol: normalized,
+    fetchedAt: new Date().toISOString(),
+    marketCapMillions: asNumber(m.marketCapitalization),
+    peTtm: asNumber(m.peTTM) ?? asNumber(m.peBasicExclExtraTTM),
+    forwardPe: asNumber(m.forwardPE),
+    psTtm: asNumber(m.psTTM),
+    dividendYield: asNumber(m.dividendYieldIndicatedAnnual),
+    revenueGrowthYoy: asNumber(m.revenueGrowthTTMYoy),
+    netMarginTtm: asNumber(m.netProfitMarginTTM),
+    roeTtm: asNumber(m.roeTTM),
+    debtToEquity: asNumber(m["totalDebt/totalEquityQuarterly"]),
+    beta: asNumber(m.beta),
+    week52High: asNumber(m["52WeekHigh"]),
+    week52Low: asNumber(m["52WeekLow"]),
+    ma50: asNumber(m["50DayMovingAverage"]),
+    ma200: asNumber(m["200DayMovingAverage"]),
+    return5d: asNumber(m["5DayPriceReturnDaily"]),
+    return13w: asNumber(m["13WeekPriceReturnDaily"]),
+    return26w: asNumber(m["26WeekPriceReturnDaily"]),
+    returnYtd: asNumber(m.yearToDatePriceReturnDaily),
+    return52w: asNumber(m["52WeekPriceReturnDaily"]),
+    earningsHistory,
+    nextEarnings,
+  };
+
+  researchCache.set(normalized, {
+    expiresAt: Date.now() + RESEARCH_CACHE_TTL_MS,
+    data,
+  });
+  return data;
 }
