@@ -53,4 +53,14 @@ test("persists briefings and subscription delivery state", async () => {
 
   assert.equal(await database.deactivateSubscriber("unsubscribe-hash"), true);
   assert.equal((await database.getActiveSubscribers()).length, 0);
+
+  // Verify archive date/month query helpers
+  const dates = await database.listBriefingDates(10);
+  assert.deepEqual(dates, ["2026-12-24"]);
+  const byDate = await database.getBriefingByDate("2026-12-24");
+  assert.deepEqual(byDate, briefing);
+  const byMonth = await database.getBriefingsByMonth("2026-12");
+  assert.equal(byMonth.length, 1);
+  assert.equal(byMonth[0]?.date, "2026-12-24");
+  assert.equal((await database.getBriefingsByMonth("2025-01")).length, 0);
 });

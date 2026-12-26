@@ -9,11 +9,15 @@ import {
   findSubscriber,
   findSubscriberByVerificationToken,
   finishDelivery,
+  getBriefingByDate,
   getBriefingId,
+  getBriefingsByMonth,
   getLatestBriefing,
   getRecentBriefings,
+  listBriefingDates,
   savePendingSubscriber,
 } from "./db.js";
+import { getCompanySector } from "./company-names.js";
 import {
   config,
   isEmailConfigured,
@@ -77,6 +81,133 @@ app.get("/api/briefings/latest", async (_request, response) => {
 });
 
 app.get("/api/briefings/history", async (request, response) => {
+  const dateParam =
+    typeof request.query.date === "string" ? request.query.date.trim() : "";
+  const monthParam =
+    typeof request.query.month === "string" ? request.query.month.trim() : "";
+  const datesOnly = request.query.dates === "1";
+
+  if (datesOnly) {
+    const dates = await listBriefingDates(180);
+    const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
+    response.json({ dates, months });
+    return;
+  }
+
+  if (dateParam) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      response.status(400).json({ error: "Invalid date format. Use YYYY-MM-DD." });
+      return;
+    }
+    const [briefing, dates] = await Promise.all([
+      getBriefingByDate(dateParam),
+      listBriefingDates(180),
+    ]);
+    const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
+    response.json({ date: dateParam, briefing, dates, months });
+    return;
+  }
+
+  if (monthParam) {
+    if (!/^\d{4}-\d{2}$/.test(monthParam)) {
+      response.status(400).json({ error: "Invalid month format. Use YYYY-MM." });
+      return;
+    }
+    const [monthBriefings, dates] = await Promise.all([
+      getBriefingsByMonth(monthParam),
+      listBriefingDates(180),
+    ]);
+    const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
+
+    const tickerStats = new Map<
+      string,
+      {
+        ticker: string;
+        sector: string;
+        daysFeatured: number;
+        totalScore: number;
+        peakScore: number;
+        bestRank: number;
+        firstDate: string;
+        firstPrice: number;
+        latestDate: string;
+        latestPrice: number;
+      }
+    >();
+
+    for (const briefing of monthBriefings) {
+      for (const pick of briefing.picks) {
+        const existing = tickerStats.get(pick.ticker);
+        if (!existing) {
+          tickerStats.set(pick.ticker, {
+            ticker: pick.ticker,
+            sector: pick.sector ?? getCompanySector(pick.ticker),
+            daysFeatured: 1,
+            totalScore: pick.score,
+            peakScore: pick.score,
+            bestRank: pick.rank,
+            firstDate: briefing.date,
+            firstPrice: pick.price,
+            latestDate: briefing.date,
+            latestPrice: pick.price,
+          });
+        } else {
+          existing.daysFeatured += 1;
+          existing.totalScore += pick.score;
+          existing.peakScore = Math.max(existing.peakScore, pick.score);
+          existing.bestRank = Math.min(existing.bestRank, pick.rank);
+          existing.latestDate = briefing.date;
+          existing.latestPrice = pick.price;
+        }
+      }
+    }
+
+    const summary = [...tickerStats.values()]
+      .map((item) => ({
+        ticker: item.ticker,
+        sector: item.sector,
+        daysFeatured: item.daysFeatured,
+        avgScore: Math.round(item.totalScore / item.daysFeatured),
+        peakScore: item.peakScore,
+        bestRank: item.bestRank,
+        firstDate: item.firstDate,
+        firstPrice: item.firstPrice,
+        latestDate: item.latestDate,
+        latestPrice: item.latestPrice,
+        priceChangePercent:
+          item.firstPrice > 0
+            ? ((item.latestPrice - item.firstPrice) / item.firstPrice) * 100
+            : 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.daysFeatured - a.daysFeatured ||
+          b.avgScore - a.avgScore ||
+          a.ticker.localeCompare(b.ticker),
+      );
+
+    const days = monthBriefings.map((briefing) => ({
+      date: briefing.date,
+      generatedAt: briefing.generatedAt,
+      dataAsOf: briefing.dataAsOf,
+      pickCount: briefing.picks.length,
+      spyChange:
+        briefing.benchmarks.find((item) => item.symbol === "SPY")?.changePercent ??
+        null,
+      topTickers: briefing.picks.slice(0, 3).map((pick) => pick.ticker),
+    }));
+
+    response.json({
+      month: monthParam,
+      dates,
+      months,
+      dayCount: monthBriefings.length,
+      summary,
+      days,
+    });
+    return;
+  }
+
   const rawLimit = Number(request.query.limit ?? 14);
   const limit = Number.isFinite(rawLimit) ? Math.min(30, Math.max(1, rawLimit)) : 14;
   const briefings = await getRecentBriefings(limit);

@@ -89,6 +89,40 @@ export async function getRecentBriefings(limit = 14): Promise<DailyBriefing[]> {
     .map((payload) => JSON.parse(payload) as DailyBriefing);
 }
 
+export async function listBriefingDates(limit = 120): Promise<string[]> {
+  await ensureSchema();
+  const safeLimit = Math.max(1, Math.min(366, Math.floor(limit)));
+  const rows = await sql`
+    SELECT date FROM briefings ORDER BY date DESC LIMIT ${safeLimit}
+  `;
+  return rows.map((row) => String(row.date));
+}
+
+export async function getBriefingByDate(
+  date: string,
+): Promise<DailyBriefing | null> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT payload_json FROM briefings WHERE date = ${date} LIMIT 1
+  `;
+  const payload = rows[0]?.payload_json;
+  return typeof payload === "string" ? (JSON.parse(payload) as DailyBriefing) : null;
+}
+
+export async function getBriefingsByMonth(
+  month: string,
+): Promise<DailyBriefing[]> {
+  await ensureSchema();
+  const pattern = `${month}-%`;
+  const rows = await sql`
+    SELECT payload_json FROM briefings WHERE date LIKE ${pattern} ORDER BY date ASC
+  `;
+  return rows
+    .map((row) => row.payload_json)
+    .filter((payload): payload is string => typeof payload === "string")
+    .map((payload) => JSON.parse(payload) as DailyBriefing);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   await ensureSchema();
   const rows = await sql`SELECT id FROM briefings WHERE date = ${date}`;

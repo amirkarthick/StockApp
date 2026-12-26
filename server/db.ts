@@ -32,6 +32,22 @@ export async function getRecentBriefings(limit = 14): Promise<DailyBriefing[]> {
   return (await getAdapter()).getRecentBriefings(limit);
 }
 
+export async function listBriefingDates(limit = 120): Promise<string[]> {
+  return (await getAdapter()).listBriefingDates(limit);
+}
+
+export async function getBriefingByDate(
+  date: string,
+): Promise<DailyBriefing | null> {
+  return (await getAdapter()).getBriefingByDate(date);
+}
+
+export async function getBriefingsByMonth(
+  month: string,
+): Promise<DailyBriefing[]> {
+  return (await getAdapter()).getBriefingsByMonth(month);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   return (await getAdapter()).getBriefingId(date);
 }

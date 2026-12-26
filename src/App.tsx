@@ -34,7 +34,8 @@ import {
   saveStoredWatchlist,
 } from "./format";
 
-type Page = "overview" | "watchlist" | "methodology";
+type Page = "overview" | "history" | "watchlist" | "methodology";
+type HistoryView = "daily" | "monthly";
 type DirectionFilter = "all" | "gainers" | "decliners" | "watchlist";
 type SortOption = "score" | "change" | "relative" | "ticker";
 type ViewMode = "picks" | "universe";
@@ -60,16 +61,41 @@ type HistoryEntry = {
   }>;
 };
 
+type MonthlyTickerSummary = {
+  ticker: string;
+  sector: string;
+  daysFeatured: number;
+  avgScore: number;
+  peakScore: number;
+  bestRank: number;
+  firstDate: string;
+  firstPrice: number;
+  latestDate: string;
+  latestPrice: number;
+  priceChangePercent: number;
+};
+
+type MonthlyDaySummary = {
+  date: string;
+  generatedAt: string;
+  dataAsOf: string;
+  pickCount: number;
+  spyChange: number | null;
+  topTickers: string[];
+};
+
 const DEFAULT_SCHEDULE = "Weekdays at 8:00 AM, 1:00 PM, and 6:00 PM ET";
 
 function pageFromPathname(pathname: string): Page {
   const normalized = pathname.replace(/\/+$/, "") || "/";
+  if (normalized === "/history") return "history";
   if (normalized === "/methodology") return "methodology";
   if (normalized === "/watchlist") return "watchlist";
   return "overview";
 }
 
 function pathForPage(page: Page): string {
+  if (page === "history") return "/history";
   if (page === "methodology") return "/methodology";
   if (page === "watchlist") return "/watchlist";
   return "/";
@@ -88,6 +114,12 @@ const navItems: { id: Page; label: string; path: string; icon: ReactNode }[] = [
     label: "Daily briefing",
     path: "/",
     icon: <Icon name="grid" />,
+  },
+  {
+    id: "history",
+    label: "History",
+    path: "/history",
+    icon: <Icon name="clock" />,
   },
   {
     id: "methodology",
@@ -602,9 +634,11 @@ function App() {
             <strong>
               {page === "overview"
                 ? "Daily briefing"
-                : page === "watchlist"
-                  ? "My watchlist"
-                  : "Methodology"}
+                : page === "history"
+                  ? "History"
+                  : page === "watchlist"
+                    ? "My watchlist"
+                    : "Methodology"}
             </strong>
           </div>
           <div className="topbar-right">
@@ -640,6 +674,13 @@ function App() {
                     <Icon name="grid" size={15} /> Daily briefing
                   </button>
                   <button
+                    onClick={() => navigate("history")}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <Icon name="clock" size={15} /> History
+                  </button>
+                  <button
                     onClick={() => navigate("methodology")}
                     role="menuitem"
                     type="button"
@@ -669,6 +710,13 @@ function App() {
             picks={normalizedPicks}
             scheduleLabel={scheduleLabel}
             subscriptionLoading={subscriptionLoading}
+            watchlist={watchlist}
+          />
+        )}
+        {page === "history" && (
+          <HistoryPage
+            onOpenTicker={openTickerDrawer}
+            onToggleWatchlist={toggleWatchlist}
             watchlist={watchlist}
           />
         )}
@@ -1913,6 +1961,543 @@ function BreakdownRow({
       <div className="score-track">
         <span style={{ width: `${Math.max(0, Math.min(100, score))}%` }} />
       </div>
+    </div>
+  );
+}
+
+function formatMonthLabel(month: string): string {
+  const [year, m] = month.split("-").map(Number);
+  if (!year || !m) return month;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+  }).format(new Date(Date.UTC(year, m - 1, 15)));
+}
+
+function formatShortIsoDate(dateStr: string): string {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  if (!year || !month || !day) return dateStr;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function HistoryPage({
+  watchlist,
+  onToggleWatchlist,
+  onOpenTicker,
+}: {
+  watchlist: string[];
+  onToggleWatchlist: (symbol: string) => void;
+  onOpenTicker: (symbol: string) => void;
+}) {
+  const [view, setView] = useState<HistoryView>("daily");
+  const [dates, setDates] = useState<string[]>([]);
+  const [months, setMonths] = useState<string[]>([]);
+  const [selectedDate, setSelectedDate] = useState("");
+  const [selectedMonth, setSelectedMonth] = useState("");
+  const [dayBriefing, setDayBriefing] = useState<DailyBriefing | null>(null);
+  const [monthlySummary, setMonthlySummary] = useState<MonthlyTickerSummary[]>(
+    [],
+  );
+  const [monthlyDays, setMonthlyDays] = useState<MonthlyDaySummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    async function loadDates() {
+      setLoading(true);
+      try {
+        const res = await fetch("/api/briefings/history?dates=1");
+        if (!res.ok) throw new Error("Could not load briefing history.");
+        const data = (await res.json()) as {
+          dates: string[];
+          months: string[];
+        };
+        if (!active) return;
+        setDates(data.dates);
+        setMonths(data.months);
+        if (data.dates[0]) setSelectedDate(data.dates[0]);
+        if (data.months[0]) setSelectedMonth(data.months[0]);
+        setError("");
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Could not load history.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadDates();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (view !== "daily" || !selectedDate) return;
+    let active = true;
+    async function loadDay() {
+      setLoading(true);
+      try {
+        const res = await fetch(
+          `/api/briefings/history?date=${encodeURIComponent(selectedDate)}`,
+        );
+        if (!res.ok) throw new Error("Could not load that day's briefing.");
+        const data = (await res.json()) as { briefing: DailyBriefing | null };
+        if (active) {
+          setDayBriefing(data.briefing);
+          setError("");
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Could not load briefing.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadDay();
+    return () => {
+      active = false;
+    };
+  }, [view, selectedDate]);
+
+  useEffect(() => {
+    if (view !== "monthly" || !selectedMonth) return;
+    let active = true;
+    async function loadMonth() {
+      setLoading(true);
+      try {
+        const res = await fetch(
+          `/api/briefings/history?month=${encodeURIComponent(selectedMonth)}`,
+        );
+        if (!res.ok) throw new Error("Could not load monthly summary.");
+        const data = (await res.json()) as {
+          summary: MonthlyTickerSummary[];
+          days: MonthlyDaySummary[];
+        };
+        if (active) {
+          setMonthlySummary(data.summary);
+          setMonthlyDays(data.days);
+          setError("");
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not load monthly summary.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadMonth();
+    return () => {
+      active = false;
+    };
+  }, [view, selectedMonth]);
+
+  const spyChange = dayBriefing?.benchmarks.find(
+    (item) => item.symbol === "SPY",
+  )?.changePercent;
+  const normalizedDayPicks = useMemo(() => {
+    if (!dayBriefing) return [];
+    return normalizeBriefingPicks(dayBriefing.picks, spyChange);
+  }, [dayBriefing, spyChange]);
+
+  const topFeatured = monthlySummary[0];
+  const avgPicksPerDay =
+    monthlyDays.length > 0
+      ? (
+          monthlyDays.reduce((sum, day) => sum + day.pickCount, 0) /
+          monthlyDays.length
+        ).toFixed(1)
+      : "—";
+
+  return (
+    <div className="page-wrap secondary-page">
+      <div className="eyebrow">
+        <span className="eyebrow-line" />
+        ARCHIVE &amp; CONSISTENCY
+      </div>
+      <section className="welcome-row">
+        <div>
+          <h1>Briefing history</h1>
+          <p className="welcome-subtitle">
+            Browse past daily recommendations or review monthly consistency
+            across saved runs.
+          </p>
+        </div>
+        <div className="view-toggle" role="group" aria-label="History view">
+          <button
+            className={view === "daily" ? "active" : ""}
+            onClick={() => setView("daily")}
+            type="button"
+          >
+            Daily
+          </button>
+          <button
+            className={view === "monthly" ? "active" : ""}
+            onClick={() => setView("monthly")}
+            type="button"
+          >
+            Monthly
+          </button>
+        </div>
+      </section>
+
+      {error && (
+        <p className="form-notice error history-error" role="status">
+          {error}
+        </p>
+      )}
+
+      {dates.length === 0 && !loading ? (
+        <div className="history-empty">
+          <h3>No archived briefings yet.</h3>
+          <p>
+            Once daily briefings run, each trading day will appear here for
+            daily and monthly review.
+          </p>
+        </div>
+      ) : view === "daily" ? (
+        <section className="history-section">
+          <div className="history-picker-bar">
+            <span className="jump-rail-label">Date:</span>
+            <div className="history-date-chips">
+              {dates.map((date) => (
+                <button
+                  className={`filter-pill ${selectedDate === date ? "active" : ""}`}
+                  key={date}
+                  onClick={() => setSelectedDate(date)}
+                  type="button"
+                >
+                  {formatShortIsoDate(date)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="history-empty">Loading briefing…</div>
+          ) : dayBriefing ? (
+            <>
+              <div className="market-strip history-pulse">
+                <div className="market-strip-title">
+                  <span className="market-icon" aria-hidden="true">
+                    ↗
+                  </span>
+                  <div>
+                    <h2 className="market-strip-heading">
+                      {formatShortIsoDate(dayBriefing.date)}
+                    </h2>
+                    <span>
+                      {normalizedDayPicks.length} ideas · Data as of{" "}
+                      {formatEtDateTime(dayBriefing.dataAsOf)}
+                    </span>
+                  </div>
+                </div>
+                <div className="market-values">
+                  {["SPY", "QQQ", "DIA", "IWM"].map((symbol) => {
+                    const bm = dayBriefing.benchmarks.find(
+                      (item) => item.symbol === symbol,
+                    );
+                    return (
+                      <div key={symbol}>
+                        <span>{symbol}</span>
+                        <strong
+                          className={
+                            bm
+                              ? bm.changePercent >= 0
+                                ? "value-up"
+                                : "value-down"
+                              : ""
+                          }
+                        >
+                          {bm ? formatPercent(bm.changePercent) : "—"}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="universe-table-wrap">
+                <table className="universe-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Ticker</th>
+                      <th>Sector</th>
+                      <th>Price</th>
+                      <th>1D Move</th>
+                      <th>vs SPY</th>
+                      <th>Score</th>
+                      <th>Top headline</th>
+                      <th aria-label="Watchlist" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {normalizedDayPicks.map((pick) => {
+                      const isWatched = watchlist.includes(pick.ticker);
+                      const firstArticle = pick.articles[0];
+                      return (
+                        <tr key={pick.ticker}>
+                          <td>
+                            <span className="jump-rank">#{pick.rank}</span>
+                          </td>
+                          <td>
+                            <button
+                              className="table-ticker-btn"
+                              onClick={() => onOpenTicker(pick.ticker)}
+                              type="button"
+                            >
+                              <strong>{pick.ticker}</strong>
+                              <span>
+                                {getCompanyName(pick.ticker) ?? pick.ticker}
+                              </span>
+                            </button>
+                          </td>
+                          <td>
+                            <span className="sector-tag">
+                              {pick.sector ?? getCompanySector(pick.ticker)}
+                            </span>
+                          </td>
+                          <td>{formatPrice(pick.price)}</td>
+                          <td
+                            className={
+                              pick.changePercent >= 0
+                                ? "value-up"
+                                : "value-down"
+                            }
+                          >
+                            {formatPercent(pick.changePercent)}
+                          </td>
+                          <td
+                            className={
+                              pick.relativeChangePercent >= 0
+                                ? "value-up"
+                                : "value-down"
+                            }
+                          >
+                            {formatSpread(pick.relativeChangePercent)}
+                          </td>
+                          <td>
+                            <strong>{pick.score}/100</strong>
+                          </td>
+                          <td className="history-headline-cell">
+                            {firstArticle ? firstArticle.headline : "—"}
+                          </td>
+                          <td>
+                            <button
+                              aria-label={
+                                isWatched
+                                  ? `Remove ${pick.ticker} from watchlist`
+                                  : `Add ${pick.ticker} to watchlist`
+                              }
+                              className={`icon-watch-btn ${isWatched ? "active" : ""}`}
+                              onClick={() => onToggleWatchlist(pick.ticker)}
+                              type="button"
+                            >
+                              <Icon
+                                name={isWatched ? "bookmark-filled" : "bookmark"}
+                                size={14}
+                              />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <div className="history-empty">
+              No briefing found for {selectedDate}.
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="history-section">
+          <div className="history-picker-bar">
+            <span className="jump-rail-label">Month:</span>
+            <div className="history-date-chips">
+              {months.map((month) => (
+                <button
+                  className={`filter-pill ${selectedMonth === month ? "active" : ""}`}
+                  key={month}
+                  onClick={() => setSelectedMonth(month)}
+                  type="button"
+                >
+                  {formatMonthLabel(month)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="history-empty">Loading monthly summary…</div>
+          ) : (
+            <>
+              <div className="history-kpi-grid">
+                <div className="history-kpi-card">
+                  <span>Saved trading days</span>
+                  <strong>{monthlyDays.length}</strong>
+                </div>
+                <div className="history-kpi-card">
+                  <span>Unique tickers featured</span>
+                  <strong>{monthlySummary.length}</strong>
+                </div>
+                <div className="history-kpi-card">
+                  <span>Most featured</span>
+                  <strong>
+                    {topFeatured
+                      ? `${topFeatured.ticker} (${topFeatured.daysFeatured}d)`
+                      : "—"}
+                  </strong>
+                </div>
+                <div className="history-kpi-card">
+                  <span>Avg picks / day</span>
+                  <strong>{avgPicksPerDay}</strong>
+                </div>
+              </div>
+
+              <div className="method-table-card history-card">
+                <div className="method-table-head">
+                  <div>
+                    <div className="section-kicker">
+                      {formatMonthLabel(selectedMonth).toUpperCase()}
+                    </div>
+                    <h2>Most featured stocks</h2>
+                  </div>
+                  <span className="demo-badge">
+                    <span />
+                    INFORMATIONAL ONLY
+                  </span>
+                </div>
+                <div className="universe-table-wrap history-table-inner">
+                  <table className="universe-table">
+                    <thead>
+                      <tr>
+                        <th>Ticker</th>
+                        <th>Sector</th>
+                        <th>Days featured</th>
+                        <th>Avg score</th>
+                        <th>Peak score</th>
+                        <th>Best rank</th>
+                        <th>First → Latest</th>
+                        <th>Since first</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {monthlySummary.map((item) => (
+                        <tr key={item.ticker}>
+                          <td>
+                            <button
+                              className="table-ticker-btn"
+                              onClick={() => onOpenTicker(item.ticker)}
+                              type="button"
+                            >
+                              <strong>{item.ticker}</strong>
+                              <span>
+                                {getCompanyName(item.ticker) ?? item.ticker}
+                              </span>
+                            </button>
+                          </td>
+                          <td>
+                            <span className="sector-tag">{item.sector}</span>
+                          </td>
+                          <td>
+                            <div className="freq-cell">
+                              <strong>
+                                {item.daysFeatured}/{monthlyDays.length}
+                              </strong>
+                              <div className="freq-track">
+                                <span
+                                  style={{
+                                    width: `${monthlyDays.length > 0 ? Math.round((item.daysFeatured / monthlyDays.length) * 100) : 0}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td>{item.avgScore}/100</td>
+                          <td>{item.peakScore}/100</td>
+                          <td>#{item.bestRank}</td>
+                          <td>
+                            {item.daysFeatured > 1
+                              ? `${formatPrice(item.firstPrice)} → ${formatPrice(item.latestPrice)}`
+                              : formatPrice(item.latestPrice)}
+                          </td>
+                          <td
+                            className={
+                              item.daysFeatured > 1
+                                ? item.priceChangePercent >= 0
+                                  ? "value-up"
+                                  : "value-down"
+                                : ""
+                            }
+                          >
+                            {item.daysFeatured > 1
+                              ? formatPercent(item.priceChangePercent)
+                              : "1st day"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="method-table-card history-card">
+                <div className="section-kicker">SAVED SNAPSHOTS</div>
+                <h2 className="history-subhead">Daily archive</h2>
+                <div className="history-days-grid">
+                  {monthlyDays.map((day) => (
+                    <button
+                      className="history-day-tile"
+                      key={day.date}
+                      onClick={() => {
+                        setSelectedDate(day.date);
+                        setView("daily");
+                      }}
+                      type="button"
+                    >
+                      <div className="history-day-top">
+                        <strong>{formatShortIsoDate(day.date)}</strong>
+                        {day.spyChange !== null && (
+                          <span
+                            className={
+                              day.spyChange >= 0 ? "value-up" : "value-down"
+                            }
+                          >
+                            SPY {formatPercent(day.spyChange)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="history-day-meta">
+                        {day.pickCount} ideas · Top: {day.topTickers.join(", ")}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -75,6 +75,34 @@ export async function getRecentBriefings(limit = 14): Promise<DailyBriefing[]> {
   return rows.map((row) => JSON.parse(row.payload_json) as DailyBriefing);
 }
 
+export async function listBriefingDates(limit = 120): Promise<string[]> {
+  const safeLimit = Math.max(1, Math.min(366, Math.floor(limit)));
+  const rows = database
+    .prepare("SELECT date FROM briefings ORDER BY date DESC LIMIT ?")
+    .all(safeLimit) as Array<{ date: string }>;
+  return rows.map((row) => row.date);
+}
+
+export async function getBriefingByDate(
+  date: string,
+): Promise<DailyBriefing | null> {
+  const row = database
+    .prepare("SELECT payload_json FROM briefings WHERE date = ? LIMIT 1")
+    .get(date) as { payload_json: string } | undefined;
+  return row ? (JSON.parse(row.payload_json) as DailyBriefing) : null;
+}
+
+export async function getBriefingsByMonth(
+  month: string,
+): Promise<DailyBriefing[]> {
+  const rows = database
+    .prepare(
+      "SELECT payload_json FROM briefings WHERE date LIKE ? ORDER BY date ASC",
+    )
+    .all(`${month}-%`) as Array<{ payload_json: string }>;
+  return rows.map((row) => JSON.parse(row.payload_json) as DailyBriefing);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   const row = database
     .prepare("SELECT id FROM briefings WHERE date = ?")
