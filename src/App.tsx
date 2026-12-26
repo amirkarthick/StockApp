@@ -1985,6 +1985,298 @@ function formatShortIsoDate(dateStr: string): string {
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
+function DailySignalChart({
+  picks,
+  spyChange,
+  onOpenTicker,
+}: {
+  picks: StockPick[];
+  spyChange: number | undefined;
+  onOpenTicker: (symbol: string) => void;
+}) {
+  if (picks.length === 0) return null;
+
+  const width = 640;
+  const height = 220;
+  const pad = { top: 20, right: 28, bottom: 34, left: 42 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const moves = picks.map((p) => p.changePercent);
+  const spy = spyChange ?? 0;
+  const minMove = Math.min(-1, spy - 0.5, ...moves) - 0.4;
+  const maxMove = Math.max(1, spy + 0.5, ...moves) + 0.4;
+  const moveSpan = Math.max(1, maxMove - minMove);
+
+  const scores = picks.map((p) => p.score);
+  const minScore = Math.max(0, Math.min(50, ...scores) - 5);
+  const maxScore = Math.min(100, Math.max(80, ...scores) + 5);
+  const scoreSpan = Math.max(10, maxScore - minScore);
+
+  const xOf = (val: number) => pad.left + ((val - minMove) / moveSpan) * plotW;
+  const yOf = (val: number) =>
+    pad.top + plotH - ((val - minScore) / scoreSpan) * plotH;
+
+  const spyX = xOf(spy);
+  const yTicks = [
+    Math.round(minScore),
+    Math.round((minScore + maxScore) / 2),
+    Math.round(maxScore),
+  ];
+  const xTicks = [minMove, 0, maxMove].map((v) => Math.round(v * 10) / 10);
+
+  return (
+    <div className="history-chart-card">
+      <div className="history-chart-head">
+        <div>
+          <h3>Signal score vs. daily move</h3>
+          <span>Click any point to inspect the ticker breakdown</span>
+        </div>
+        <div className="chart-legend">
+          <span>
+            <i className="legend-dot legend-up" /> Beats SPY
+          </span>
+          <span>
+            <i className="legend-dot legend-down" /> Trails SPY
+          </span>
+        </div>
+      </div>
+      <div className="svg-chart-wrap">
+        <svg
+          aria-label="Scatter chart of signal score versus daily move"
+          className="history-svg-chart"
+          role="img"
+          viewBox={`0 0 ${width} ${height}`}
+        >
+          {yTicks.map((tick) => (
+            <g key={`y-${tick}`}>
+              <line
+                stroke="#eef1ed"
+                strokeWidth="1"
+                x1={pad.left}
+                x2={width - pad.right}
+                y1={yOf(tick)}
+                y2={yOf(tick)}
+              />
+              <text
+                fill="#8a958d"
+                fontSize="10"
+                textAnchor="end"
+                x={pad.left - 7}
+                y={yOf(tick) + 3.5}
+              >
+                {tick}
+              </text>
+            </g>
+          ))}
+
+          <line
+            stroke="#c5cec7"
+            strokeDasharray="4 3"
+            strokeWidth="1.2"
+            x1={spyX}
+            x2={spyX}
+            y1={pad.top}
+            y2={height - pad.bottom}
+          />
+          <text
+            fill="#66766c"
+            fontSize="9.5"
+            fontWeight="700"
+            textAnchor="middle"
+            x={spyX}
+            y={pad.top - 6}
+          >
+            SPY {formatPercent(spy)}
+          </text>
+
+          {xTicks.map((tick, idx) => (
+            <text
+              fill="#8a958d"
+              fontSize="10"
+              key={`x-${idx}`}
+              textAnchor="middle"
+              x={xOf(tick)}
+              y={height - pad.bottom + 16}
+            >
+              {formatPercent(tick)}
+            </text>
+          ))}
+          <text
+            fill="#7a887f"
+            fontSize="10"
+            textAnchor="middle"
+            x={pad.left + plotW / 2}
+            y={height - 4}
+          >
+            Daily move (%)
+          </text>
+
+          {picks.map((pick) => {
+            const cx = xOf(pick.changePercent);
+            const cy = yOf(pick.score);
+            const beatsSpy = pick.relativeChangePercent >= 0;
+            const fill = beatsSpy ? "#2f765d" : "#a85240";
+            return (
+              <g
+                className="chart-point"
+                key={pick.ticker}
+                onClick={() => onOpenTicker(pick.ticker)}
+              >
+                <title>
+                  {`${pick.ticker}: Score ${pick.score}/100, Move ${formatPercent(pick.changePercent)} (${formatSpread(pick.relativeChangePercent)} vs SPY)`}
+                </title>
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  fill={fill}
+                  fillOpacity="0.88"
+                  r="6"
+                  stroke="#fff"
+                  strokeWidth="1.5"
+                />
+                <text
+                  fill="#26382e"
+                  fontSize="9.5"
+                  fontWeight="700"
+                  textAnchor="middle"
+                  x={cx}
+                  y={cy - 10}
+                >
+                  {pick.ticker}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function MonthlyFrequencyChart({
+  summary,
+  totalDays,
+  onOpenTicker,
+}: {
+  summary: MonthlyTickerSummary[];
+  totalDays: number;
+  onOpenTicker: (symbol: string) => void;
+}) {
+  const top = summary.slice(0, 10);
+  if (top.length === 0) return null;
+  const maxDays = Math.max(1, totalDays, ...top.map((item) => item.daysFeatured));
+
+  return (
+    <div className="history-chart-card">
+      <div className="history-chart-head">
+        <div>
+          <h3>Most featured tickers</h3>
+          <span>Days in top 10 (out of {totalDays} saved)</span>
+        </div>
+      </div>
+      <div className="hbar-list">
+        {top.map((item) => {
+          const pct = Math.max(8, Math.round((item.daysFeatured / maxDays) * 100));
+          return (
+            <button
+              className="hbar-row"
+              key={item.ticker}
+              onClick={() => onOpenTicker(item.ticker)}
+              title={`${item.ticker}: ${item.daysFeatured} days, avg score ${item.avgScore}/100`}
+              type="button"
+            >
+              <span className="hbar-ticker">{item.ticker}</span>
+              <span className="hbar-track">
+                <span
+                  className="hbar-fill"
+                  style={{ width: `${pct}%` }}
+                />
+              </span>
+              <span className="hbar-val">
+                {item.daysFeatured}d · {item.avgScore}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function MonthlyCalendarHeatmap({
+  month,
+  days,
+  onSelectDate,
+}: {
+  month: string;
+  days: MonthlyDaySummary[];
+  onSelectDate: (date: string) => void;
+}) {
+  const [year, m] = month.split("-").map(Number);
+  if (!year || !m) return null;
+
+  const firstWeekday = new Date(Date.UTC(year, m - 1, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(year, m, 0)).getUTCDate();
+  const dayMap = new Map(days.map((d) => [d.date, d]));
+
+  const cells: Array<{ day: number | null; date?: string; entry?: MonthlyDaySummary }> = [];
+  for (let i = 0; i < firstWeekday; i += 1) {
+    cells.push({ day: null });
+  }
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const date = `${year}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    cells.push({ day: d, date, entry: dayMap.get(date) });
+  }
+
+  return (
+    <div className="history-chart-card">
+      <div className="history-chart-head">
+        <div>
+          <h3>Briefing calendar</h3>
+          <span>{days.length} saved trading day{days.length === 1 ? "" : "s"} in {formatMonthLabel(month)}</span>
+        </div>
+      </div>
+      <div className="cal-weekdays" aria-hidden="true">
+        {["S", "M", "T", "W", "T", "F", "S"].map((label, idx) => (
+          <span key={idx}>{label}</span>
+        ))}
+      </div>
+      <div className="cal-grid">
+        {cells.map((cell, idx) => {
+          if (cell.day === null) {
+            return <span className="cal-cell cal-empty" key={`empty-${idx}`} />;
+          }
+          if (cell.entry && cell.date) {
+            const intensity =
+              cell.entry.pickCount >= 8
+                ? "cal-high"
+                : cell.entry.pickCount >= 4
+                  ? "cal-mid"
+                  : "cal-low";
+            return (
+              <button
+                className={`cal-cell cal-saved ${intensity}`}
+                key={cell.date}
+                onClick={() => onSelectDate(cell.date!)}
+                title={`${cell.date}: ${cell.entry.pickCount} ideas`}
+                type="button"
+              >
+                {cell.day}
+              </button>
+            );
+          }
+          return (
+            <span className="cal-cell cal-none" key={cell.date}>
+              {cell.day}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function HistoryPage({
   watchlist,
   onToggleWatchlist,
@@ -2233,6 +2525,12 @@ function HistoryPage({
                 </div>
               </div>
 
+              <DailySignalChart
+                onOpenTicker={onOpenTicker}
+                picks={normalizedDayPicks}
+                spyChange={spyChange}
+              />
+
               <div className="universe-table-wrap">
                 <table className="universe-table">
                   <thead>
@@ -2372,6 +2670,22 @@ function HistoryPage({
                   <span>Avg picks / day</span>
                   <strong>{avgPicksPerDay}</strong>
                 </div>
+              </div>
+
+              <div className="history-charts-grid">
+                <MonthlyFrequencyChart
+                  onOpenTicker={onOpenTicker}
+                  summary={monthlySummary}
+                  totalDays={monthlyDays.length}
+                />
+                <MonthlyCalendarHeatmap
+                  days={monthlyDays}
+                  month={selectedMonth}
+                  onSelectDate={(date) => {
+                    setSelectedDate(date);
+                    setView("daily");
+                  }}
+                />
               </div>
 
               <div className="method-table-card history-card">
