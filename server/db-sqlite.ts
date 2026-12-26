@@ -133,6 +133,33 @@ export async function savePendingSubscriber(
     );
 }
 
+export async function findSubscriberByVerificationToken(
+  tokenHash: string,
+): Promise<
+  | {
+      id: number;
+      email: string;
+      unsubscribe_token_hash: string;
+    }
+  | undefined
+> {
+  return database
+    .prepare(
+      `SELECT id, email, unsubscribe_token_hash
+       FROM subscribers
+       WHERE verification_token_hash = ?
+         AND verification_expires_at > ?
+         AND active = 0`,
+    )
+    .get(tokenHash, new Date().toISOString()) as
+    | {
+        id: number;
+        email: string;
+        unsubscribe_token_hash: string;
+      }
+    | undefined;
+}
+
 export async function activateSubscriber(tokenHash: string): Promise<boolean> {
   const result = database
     .prepare(

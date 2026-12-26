@@ -4,8 +4,12 @@ import { rateLimit } from "express-rate-limit";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   activateSubscriber,
+  beginDelivery,
   deactivateSubscriber,
   findSubscriber,
+  findSubscriberByVerificationToken,
+  finishDelivery,
+  getBriefingId,
   getLatestBriefing,
   getRecentBriefings,
   savePendingSubscriber,
@@ -16,7 +20,7 @@ import {
   isMarketConfigured,
 } from "./config.js";
 import { formatScheduleLabel } from "./methodology.js";
-import { sendVerificationEmail } from "./mail.js";
+import { sendDailyBriefingEmail, sendVerificationEmail } from "./mail.js";
 import { runDailyBriefing } from "./jobs.js";
 
 const app = express();
@@ -138,24 +142,73 @@ app.post("/api/subscriptions", subscribeLimiter, async (request, response) => {
 app.get("/api/subscriptions/verify", async (request, response) => {
   const token =
     typeof request.query.token === "string" ? request.query.token : "";
-  if (
-    !/^[a-f0-9]{64}$/.test(token) ||
-    !(await activateSubscriber(hashToken(token)))
-  ) {
+  if (!/^[a-f0-9]{64}$/.test(token)) {
     response
       .status(400)
       .type("html")
       .send(htmlPage("Link expired", "Request a new subscription confirmation."));
     return;
   }
+
+  const tokenHash = hashToken(token);
+  const subscriber = await findSubscriberByVerificationToken(tokenHash);
+  if (!subscriber || !(await activateSubscriber(tokenHash))) {
+    response
+      .status(400)
+      .type("html")
+      .send(htmlPage("Link expired", "Request a new subscription confirmation."));
+    return;
+  }
+
+  // Send the latest published briefing immediately upon confirmation
+  let sentWelcomeBriefing = false;
+  if (isEmailConfigured) {
+    try {
+      const latest = await getLatestBriefing();
+      const briefingId = latest ? await getBriefingId(latest.date) : undefined;
+      if (
+        latest &&
+        briefingId !== undefined &&
+        (await beginDelivery(briefingId, subscriber.id))
+      ) {
+        try {
+          await sendDailyBriefingEmail(
+            subscriber.email,
+            latest,
+            subscriber.unsubscribe_token_hash,
+          );
+          await finishDelivery(briefingId, subscriber.id);
+          sentWelcomeBriefing = true;
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : "Unknown email delivery error.";
+          await finishDelivery(briefingId, subscriber.id, message);
+          console.error(
+            `Welcome briefing delivery failed for subscriber ${subscriber.id}: ${message}`,
+          );
+        }
+      }
+    } catch (error) {
+      console.error(
+        `Could not send welcome briefing for subscriber ${subscriber.id}:`,
+        error,
+      );
+    }
+  }
+
+  const scheduleLabel = formatScheduleLabel(
+    config.dailyCron,
+    config.scheduleTimeZone,
+  );
+  const message = sentWelcomeBriefing
+    ? `You are subscribed to Marketbrief emails (${scheduleLabel}). We just sent the latest briefing to your inbox. You can unsubscribe using the link in any email.`
+    : `You are subscribed to Marketbrief emails (${scheduleLabel}). You will receive the next scheduled briefing, and you can unsubscribe using the link in any email.`;
+
   response
     .type("html")
-    .send(
-      htmlPage(
-        "Subscription confirmed",
-        `You are subscribed to Marketbrief emails (${formatScheduleLabel(config.dailyCron, config.scheduleTimeZone)}). You can unsubscribe using the link in any briefing.`,
-      ),
-    );
+    .send(htmlPage("Subscription confirmed", message));
 });
 
 app.get("/api/subscriptions/unsubscribe", (request, response) => {

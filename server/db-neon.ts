@@ -142,6 +142,34 @@ export async function savePendingSubscriber(
   `;
 }
 
+export async function findSubscriberByVerificationToken(
+  tokenHash: string,
+): Promise<
+  | {
+      id: number;
+      email: string;
+      unsubscribe_token_hash: string;
+    }
+  | undefined
+> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT id, email, unsubscribe_token_hash
+    FROM subscribers
+    WHERE verification_token_hash = ${tokenHash}
+      AND verification_expires_at > ${new Date().toISOString()}
+      AND active = 0
+  `;
+  const row = rows[0];
+  return row
+    ? {
+        id: Number(row.id),
+        email: String(row.email),
+        unsubscribe_token_hash: String(row.unsubscribe_token_hash),
+      }
+    : undefined;
+}
+
 export async function activateSubscriber(tokenHash: string): Promise<boolean> {
   await ensureSchema();
   const rows = await sql`

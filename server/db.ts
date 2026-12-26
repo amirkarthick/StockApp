@@ -63,6 +63,19 @@ export async function savePendingSubscriber(
   );
 }
 
+export async function findSubscriberByVerificationToken(
+  tokenHash: string,
+): Promise<
+  | {
+      id: number;
+      email: string;
+      unsubscribe_token_hash: string;
+    }
+  | undefined
+> {
+  return (await getAdapter()).findSubscriberByVerificationToken(tokenHash);
+}
+
 export async function activateSubscriber(tokenHash: string): Promise<boolean> {
   return (await getAdapter()).activateSubscriber(tokenHash);
 }
