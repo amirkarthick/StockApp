@@ -513,7 +513,70 @@ app.get("/api/briefings/latest", async (_request, response) => {
   });
 });
 
+const earningsCalendarCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    items: Array<{
+      ticker: string;
+      date: string;
+      daysAway: number;
+      hour: string | null;
+      epsEstimate: number | null;
+    }>;
+  }
+>();
+
 app.get("/api/stocks/metrics", async (request, response) => {
+  if (request.query.calendar === "1") {
+    if (!isMarketConfigured) {
+      response.status(503).json({ error: "Market data provider not configured." });
+      return;
+    }
+    try {
+      const latest = await getLatestBriefing();
+      const symbols = (latest?.picks ?? []).map((p) => p.ticker);
+      const cacheKey = symbols.join(",");
+      const cached = earningsCalendarCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        response.json({ upcoming: cached.items });
+        return;
+      }
+      const results = await Promise.all(
+        symbols.map(async (ticker) => {
+          try {
+            const metrics = await getStockResearchMetrics(ticker);
+            if (!metrics.nextEarnings || metrics.nextEarnings.daysAway > 35) {
+              return null;
+            }
+            return {
+              ticker,
+              date: metrics.nextEarnings.date,
+              daysAway: metrics.nextEarnings.daysAway,
+              hour: metrics.nextEarnings.hour,
+              epsEstimate: metrics.nextEarnings.epsEstimate,
+            };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const items = results
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .sort((a, b) => a.daysAway - b.daysAway || a.ticker.localeCompare(b.ticker));
+      earningsCalendarCache.set(cacheKey, {
+        expiresAt: Date.now() + 30 * 60 * 1000,
+        items,
+      });
+      response.json({ upcoming: items });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Could not load earnings calendar.";
+      response.status(502).json({ error: message });
+    }
+    return;
+  }
+
   const symbol =
     typeof request.query.symbol === "string"
       ? request.query.symbol.trim().toUpperCase()
@@ -654,6 +717,55 @@ app.get("/api/briefings/history", async (request, response) => {
       topTickers: briefing.picks.slice(0, 3).map((pick) => pick.ticker),
     }));
 
+    const trackedMultiDay = summary.filter((item) => item.daysFeatured > 1);
+    const avgReturnPercent =
+      trackedMultiDay.length > 0
+        ? trackedMultiDay.reduce((sum, i) => sum + i.priceChangePercent, 0) /
+          trackedMultiDay.length
+        : null;
+    const winCount = trackedMultiDay.filter(
+      (i) => i.priceChangePercent > 0,
+    ).length;
+    const winRatePercent =
+      trackedMultiDay.length > 0
+        ? Math.round((winCount / trackedMultiDay.length) * 100)
+        : null;
+    const sortedByReturn = [...trackedMultiDay].sort(
+      (a, b) => b.priceChangePercent - a.priceChangePercent,
+    );
+    const firstSpy = monthBriefings[0]?.benchmarks.find(
+      (b) => b.symbol === "SPY",
+    )?.close;
+    const lastSpy = monthBriefings[monthBriefings.length - 1]?.benchmarks.find(
+      (b) => b.symbol === "SPY",
+    )?.close;
+    const spyReturnPercent =
+      monthBriefings.length > 1 && firstSpy && lastSpy && firstSpy > 0
+        ? ((lastSpy - firstSpy) / firstSpy) * 100
+        : null;
+
+    const scorecard = {
+      trackedCount: trackedMultiDay.length,
+      avgReturnPercent,
+      winRatePercent,
+      winCount,
+      spyReturnPercent,
+      bestTicker: sortedByReturn[0]
+        ? {
+            ticker: sortedByReturn[0].ticker,
+            returnPercent: sortedByReturn[0].priceChangePercent,
+          }
+        : null,
+      worstTicker:
+        sortedByReturn.length > 1
+          ? {
+              ticker: sortedByReturn[sortedByReturn.length - 1]!.ticker,
+              returnPercent:
+                sortedByReturn[sortedByReturn.length - 1]!.priceChangePercent,
+            }
+          : null,
+    };
+
     response.json({
       month: monthParam,
       dates,
@@ -661,6 +773,7 @@ app.get("/api/briefings/history", async (request, response) => {
       dayCount: monthBriefings.length,
       summary,
       days,
+      scorecard,
     });
     return;
   }

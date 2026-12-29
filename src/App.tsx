@@ -26,10 +26,12 @@ import {
 import { AdminPage } from "./AdminPage";
 import { AskPanel } from "./AskPanel";
 import { ChatWidget } from "./ChatWidget";
+import { EarningsStrip } from "./EarningsStrip";
 import { downloadCsv } from "./exportCsv";
 import { HistoryPage } from "./HistoryPage";
 import { Icon, MoveSparkline } from "./icons";
 import { MethodologyPage } from "./MethodologyPage";
+import { SectorStrip } from "./SectorStrip";
 import { StockPickCard } from "./StockPickCard";
 import {
   extractDomain,
@@ -118,6 +120,20 @@ const navItems: { id: Page; label: string; path: string; icon: ReactNode }[] = [
   },
 ];
 
+function compareFromSearch(search: string): string[] {
+  const params = new URLSearchParams(search);
+  const raw = params.get("compare");
+  if (!raw) return [];
+  return [
+    ...new Set(
+      raw
+        .split(",")
+        .map((v) => v.trim().toUpperCase())
+        .filter((v) => /^[A-Z.]{1,10}$/.test(v)),
+    ),
+  ].slice(0, 3);
+}
+
 function App() {
   const [page, setPage] = useState<Page>(() =>
     pageFromPathname(window.location.pathname),
@@ -143,8 +159,12 @@ function App() {
   );
   const [watchlistNotice, setWatchlistNotice] = useState("");
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [compareTickers, setCompareTickers] = useState<string[]>([]);
-  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareTickers, setCompareTickers] = useState<string[]>(() =>
+    compareFromSearch(window.location.search),
+  );
+  const [compareOpen, setCompareOpen] = useState(
+    () => compareFromSearch(window.location.search).length > 0,
+  );
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     const attr = document.documentElement.getAttribute("data-theme");
     return attr === "dark" ? "dark" : "light";
@@ -1025,6 +1045,14 @@ function Overview({
         <div className="ideas-column">
           {briefing && picks.length > 0 ? (
             <>
+              <SectorStrip
+                activeSector={sectorFilter}
+                onSelectSector={setSectorFilter}
+                picks={picks}
+              />
+
+              <EarningsStrip onOpenTicker={onOpenTicker} />
+
               <div className="controls-bar">
                 <div className="search-field">
                   <Icon name="search" size={15} />

@@ -5955,3 +5955,277 @@ h1 {
     padding: 4px 2px;
   }
 }
+
+/* ── Sector Concentration Strip ────────────────────────────── */
+.sector-strip-card,
+.earnings-strip-card,
+.scorecard-card {
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  padding: 13px 15px;
+  border: 1px solid #e7ebe6;
+  border-radius: 9px;
+  background: #fff;
+}
+
+:root[data-theme="dark"] .sector-strip-card,
+:root[data-theme="dark"] .earnings-strip-card,
+:root[data-theme="dark"] .scorecard-card {
+  background: #161e1a;
+  border-color: #25322b;
+}
+
+.sector-strip-head,
+.earnings-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #4f6156;
+}
+
+:root[data-theme="dark"] .sector-strip-head,
+:root[data-theme="dark"] .earnings-strip-head {
+  color: #c2d1c8;
+}
+
+.sector-reset-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #2f765d;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+:root[data-theme="dark"] .sector-reset-btn {
+  color: #74c69e;
+}
+
+.sector-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  gap: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #eff2ee;
+}
+
+:root[data-theme="dark"] .sector-bar {
+  background: #212e27;
+}
+
+.sector-seg {
+  height: 100%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.sector-seg:hover,
+.sector-seg.active {
+  opacity: 0.85;
+}
+
+.sector-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sector-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid #e6ece6;
+  border-radius: 999px;
+  background: #f8faf8;
+  color: #4d5f54;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.sector-legend-item i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.sector-legend-item strong {
+  color: #1f3127;
+  font-variant-numeric: tabular-nums;
+}
+
+.sector-legend-item.active {
+  border-color: #2f765d;
+  background: #ebf4ee;
+}
+
+:root[data-theme="dark"] .sector-legend-item {
+  background: #1b2620;
+  border-color: #2a3a31;
+  color: #b4c6bc;
+}
+
+:root[data-theme="dark"] .sector-legend-item strong {
+  color: #edf4ef;
+}
+
+:root[data-theme="dark"] .sector-legend-item.active {
+  border-color: #58b087;
+  background: #1e3328;
+}
+
+/* ── Upcoming Earnings Strip ───────────────────────────────── */
+.earnings-strip-count {
+  font-size: 10px;
+  font-weight: 600;
+  color: #7e8b83;
+}
+
+.earnings-strip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.earnings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #e3e8e2;
+  border-radius: 8px;
+  background: #fbfcfa;
+  color: #36493e;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.earnings-chip em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: #467358;
+}
+
+.earnings-chip.soon {
+  border-color: #edd7be;
+  background: #fcf5ec;
+}
+
+.earnings-chip.soon em {
+  color: #9b5c22;
+}
+
+:root[data-theme="dark"] .earnings-chip {
+  background: #1a241f;
+  border-color: #2a3931;
+  color: #dce6e0;
+}
+
+:root[data-theme="dark"] .earnings-chip em {
+  color: #79caa3;
+}
+
+:root[data-theme="dark"] .earnings-chip.soon {
+  border-color: #523b26;
+  background: #2b2018;
+}
+
+:root[data-theme="dark"] .earnings-chip.soon em {
+  color: #ebb684;
+}
+
+/* ── Monthly Scorecard Card ────────────────────────────────── */
+.scorecard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scorecard-head h3 {
+  margin: 4px 0 0;
+  font: 700 17px var(--serif);
+  color: #1f3127;
+}
+
+:root[data-theme="dark"] .scorecard-head h3 {
+  color: #edf4ef;
+}
+
+.scorecard-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.scorecard-metric {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #eaeeea;
+  border-radius: 8px;
+  background: #f8faf8;
+}
+
+:root[data-theme="dark"] .scorecard-metric {
+  background: #1a241f;
+  border-color: #293830;
+}
+
+.scorecard-metric span {
+  font-size: 10.5px;
+  color: #7b8880;
+}
+
+.scorecard-metric strong {
+  font: 700 15px var(--serif);
+  color: #1f3127;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .scorecard-metric strong {
+  color: #edf4ef;
+}
+
+.scorecard-note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #849088;
+}
+
+.compare-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 850px) {
+  .scorecard-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .scorecard-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sector-strip-card,
+  .earnings-strip-card,
+  .scorecard-card {
+    padding: 12px;
+  }
+}

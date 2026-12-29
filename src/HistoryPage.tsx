@@ -36,6 +36,16 @@ type MonthlyDaySummary = {
   topTickers: string[];
 };
 
+type MonthlyScorecard = {
+  trackedCount: number;
+  avgReturnPercent: number | null;
+  winRatePercent: number | null;
+  winCount: number;
+  spyReturnPercent: number | null;
+  bestTicker: { ticker: string; returnPercent: number } | null;
+  worstTicker: { ticker: string; returnPercent: number } | null;
+};
+
 function formatMonthLabel(month: string): string {
   const [year, m] = month.split("-").map(Number);
   if (!year || !m) return month;
@@ -376,6 +386,7 @@ export function HistoryPage({
     [],
   );
   const [monthlyDays, setMonthlyDays] = useState<MonthlyDaySummary[]>([]);
+  const [scorecard, setScorecard] = useState<MonthlyScorecard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -466,10 +477,12 @@ export function HistoryPage({
         const data = (await res.json()) as {
           summary: MonthlyTickerSummary[];
           days: MonthlyDaySummary[];
+          scorecard?: MonthlyScorecard | null;
         };
         if (active) {
           setMonthlySummary(data.summary);
           setMonthlyDays(data.days);
+          setScorecard(data.scorecard ?? null);
           setError("");
         }
       } catch (err) {
@@ -843,6 +856,92 @@ export function HistoryPage({
                   <strong>{avgPicksPerDay}</strong>
                 </div>
               </div>
+
+              {scorecard && scorecard.trackedCount > 0 && (
+                <div className="scorecard-card" aria-label="Track our picks scorecard">
+                  <div className="scorecard-head">
+                    <div>
+                      <div className="section-kicker">TRACK OUR PICKS</div>
+                      <h3>Monthly scorecard</h3>
+                    </div>
+                    <span className="demo-badge">
+                      <span />
+                      SINCE FIRST FEATURED
+                    </span>
+                  </div>
+                  <div className="scorecard-grid">
+                    <div className="scorecard-metric">
+                      <span>Avg pick return ({scorecard.trackedCount} tickers)</span>
+                      <strong
+                        className={
+                          scorecard.avgReturnPercent !== null
+                            ? scorecard.avgReturnPercent >= 0
+                              ? "value-up"
+                              : "value-down"
+                            : ""
+                        }
+                      >
+                        {scorecard.avgReturnPercent !== null
+                          ? formatPercent(scorecard.avgReturnPercent)
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div className="scorecard-metric">
+                      <span>SPY (same span)</span>
+                      <strong
+                        className={
+                          scorecard.spyReturnPercent !== null
+                            ? scorecard.spyReturnPercent >= 0
+                              ? "value-up"
+                              : "value-down"
+                            : ""
+                        }
+                      >
+                        {scorecard.spyReturnPercent !== null
+                          ? formatPercent(scorecard.spyReturnPercent)
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div className="scorecard-metric">
+                      <span>Win rate</span>
+                      <strong>
+                        {scorecard.winRatePercent !== null
+                          ? `${scorecard.winRatePercent}% (${scorecard.winCount}/${scorecard.trackedCount})`
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div className="scorecard-metric">
+                      <span>Best / Worst</span>
+                      <strong>
+                        {scorecard.bestTicker ? (
+                          <span className="value-up">
+                            {scorecard.bestTicker.ticker}{" "}
+                            {formatPercent(scorecard.bestTicker.returnPercent)}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                        {scorecard.worstTicker && (
+                          <>
+                            {" · "}
+                            <span className="value-down">
+                              {scorecard.worstTicker.ticker}{" "}
+                              {formatPercent(
+                                scorecard.worstTicker.returnPercent,
+                              )}
+                            </span>
+                          </>
+                        )}
+                      </strong>
+                    </div>
+                  </div>
+                  <p className="scorecard-note">
+                    Informational tracking of featured picks from their first
+                    saved price to their latest saved price this month — not
+                    investment advice or a guarantee of future returns.
+                  </p>
+                </div>
+              )}
 
               <div className="history-charts-grid">
                 <MonthlyFrequencyChart

@@ -375,6 +375,20 @@ export function CompareModal({
     Record<string, StockResearchMetrics | null>
   >({});
   const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopyShareLink() {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("ticker");
+      url.searchParams.set("compare", tickers.join(","));
+      await navigator.clipboard.writeText(url.toString());
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -523,14 +537,23 @@ export function CompareModal({
             <div className="drawer-kicker">SIDE-BY-SIDE RESEARCH</div>
             <h2>Compare stocks ({tickers.length})</h2>
           </div>
-          <button
-            aria-label="Close comparison"
-            className="drawer-close-btn"
-            onClick={onClose}
-            type="button"
-          >
-            ✕
-          </button>
+          <div className="compare-header-actions">
+            <button
+              className="export-csv-btn"
+              onClick={() => void handleCopyShareLink()}
+              type="button"
+            >
+              {copied ? "Copied ✓" : "Copy share link"}
+            </button>
+            <button
+              aria-label="Close comparison"
+              className="drawer-close-btn"
+              onClick={onClose}
+              type="button"
+            >
+              ✕
+            </button>
+          </div>
         </div>
         {loading && (
           <p className="drawer-muted compare-loading">
