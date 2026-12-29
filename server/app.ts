@@ -179,7 +179,37 @@ app.get("/api/status", async (_request, response) => {
 });
 
 app.get("/api/briefings/latest", async (_request, response) => {
-  response.json({ briefing: await getLatestBriefing() });
+  const recent = await getRecentBriefings(2);
+  const briefing = recent[0] ?? null;
+  let previousBriefing = recent[1] ?? null;
+  let comparisonLabel: string | null = previousBriefing?.date ?? null;
+
+  if (briefing) {
+    try {
+      const todayRuns = await getBriefingRunsByDate(briefing.date);
+      if (todayRuns.length >= 2) {
+        const priorRun = todayRuns[todayRuns.length - 2];
+        if (priorRun) {
+          previousBriefing = priorRun.briefing;
+          comparisonLabel = `${priorRun.slot.charAt(0).toUpperCase() + priorRun.slot.slice(1)} run`;
+        }
+      }
+    } catch {
+      // Keep prior-day briefing comparison fallback
+    }
+  }
+
+  response.json({
+    briefing,
+    comparisonLabel,
+    previousPicks: previousBriefing
+      ? previousBriefing.picks.map((pick) => ({
+          ticker: pick.ticker,
+          rank: pick.rank,
+          score: pick.score,
+        }))
+      : [],
+  });
 });
 
 app.get("/api/stocks/metrics", async (request, response) => {

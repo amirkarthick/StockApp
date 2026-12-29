@@ -5,8 +5,8 @@ import {
   isEmailConfigured,
   isResendConfigured,
 } from "./config.js";
-import { getCompanyName } from "./company-names.js";
-import { formatScheduleLabel } from "./methodology.js";
+import { getCompanyName, getCompanySector } from "./company-names.js";
+import { computeRoundedSpread, formatScheduleLabel } from "./methodology.js";
 import type { DailyBriefing } from "./types.js";
 
 let resendClient: Resend | undefined;
@@ -43,16 +43,35 @@ function safeLink(value: string): string | null {
   }
 }
 
+function formatEtDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date)} ET`;
+}
+
+function formatPct(value: number): string {
+  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
+}
+
 async function sendWithBrevo({
   to,
   subject,
   html,
   text,
+  headers,
 }: {
   to: string;
   subject: string;
   html: string;
   text: string;
+  headers?: Record<string, string>;
 }): Promise<void> {
   const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
@@ -70,6 +89,7 @@ async function sendWithBrevo({
       subject,
       htmlContent: html,
       textContent: text,
+      ...(headers ? { headers } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -91,11 +111,13 @@ async function sendEmail({
   subject,
   html,
   text,
+  headers,
 }: {
   to: string;
   subject: string;
   html: string;
   text: string;
+  headers?: Record<string, string>;
 }): Promise<void> {
   if (!isEmailConfigured) {
     throw new Error(
@@ -103,7 +125,7 @@ async function sendEmail({
     );
   }
   if (isBrevoConfigured) {
-    await sendWithBrevo({ to, subject, html, text });
+    await sendWithBrevo({ to, subject, html, text, headers });
     return;
   }
   const response = await getResend().emails.send({
@@ -112,6 +134,7 @@ async function sendEmail({
     subject,
     html,
     text,
+    ...(headers ? { headers } : {}),
   });
   if (response.error) {
     throw new Error(`Resend rejected email: ${response.error.message}`);
@@ -129,11 +152,20 @@ export async function sendVerificationEmail(
     subject: "Confirm your Marketbrief subscription",
     text: `Confirm your Marketbrief email subscription (${scheduleLabel}): ${link}\n\nIf you did not request this, ignore this message.`,
     html: `
-      <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#24342b">
-        <h1 style="font-size:24px">Confirm your Marketbrief subscription</h1>
-        <p>Click below to confirm your Marketbrief research briefing emails (${escapeHtml(scheduleLabel)}) with up to 10 evidence-backed U.S. stock ideas.</p>
-        <p><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 18px;background:#326d52;color:#fff;text-decoration:none;border-radius:6px">Confirm subscription</a></p>
-        <p style="color:#69766e;font-size:13px">This briefing is informational, not individualized financial advice. If you did not request it, ignore this message.</p>
+      <div style="background:#f6f7f5;padding:32px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1b2824">
+        <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e6ebe5;border-radius:12px;padding:28px">
+          <p style="margin:0 0 12px;color:#2f765d;font-size:12px;font-weight:700;letter-spacing:1.2px">MARKETBRIEF</p>
+          <h1 style="margin:0 0 10px;font-size:22px;color:#1b2824;letter-spacing:-0.4px">Confirm your subscription</h1>
+          <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#5d6c63">
+            Click below to confirm your Marketbrief research briefings (${escapeHtml(scheduleLabel)}) with up to 10 evidence-backed U.S. stock ideas.
+          </p>
+          <p style="margin:0 0 22px">
+            <a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 20px;background:#2f765d;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:700">Confirm subscription →</a>
+          </p>
+          <p style="margin:0;color:#829087;font-size:12px;line-height:1.5">
+            Informational research only — not financial advice. If you didn&apos;t request this, you can safely ignore this email.
+          </p>
+        </div>
       </div>`,
   });
 }
@@ -144,31 +176,84 @@ export async function sendDailyBriefingEmail(
   unsubscribeToken: string,
 ): Promise<void> {
   const unsubscribeUrl = `${config.appBaseUrl}/api/subscriptions/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
+  const spyChange = briefing.benchmarks.find(
+    (item) => item.symbol === "SPY",
+  )?.changePercent;
+
+  const benchmarkCells = briefing.benchmarks
+    .slice(0, 4)
+    .map((item) => {
+      const color = item.changePercent >= 0 ? "#286b4e" : "#a64f3e";
+      const bg = item.changePercent >= 0 ? "#eaf4ee" : "#f9eeeb";
+      return `
+        <td style="padding:4px">
+          <div style="background:${bg};border-radius:8px;padding:8px 10px;text-align:center">
+            <div style="font-size:10px;font-weight:700;color:#5b6b61;letter-spacing:0.6px">${escapeHtml(item.symbol)}</div>
+            <div style="font-size:13px;font-weight:700;color:${color};margin-top:2px">${formatPct(item.changePercent)}</div>
+          </div>
+        </td>`;
+    })
+    .join("");
+
   const renderedPicks = briefing.picks
     .map((pick) => {
       const companyName = getCompanyName(pick.ticker);
-      const companyLabel = companyName ? ` · ${escapeHtml(companyName)}` : "";
+      const sector = pick.sector ?? getCompanySector(pick.ticker);
+      const spread =
+        spyChange !== undefined
+          ? computeRoundedSpread(pick.changePercent, spyChange)
+          : pick.relativeChangePercent;
+      const moveColor = pick.changePercent >= 0 ? "#286b4e" : "#a64f3e";
+      const moveBg = pick.changePercent >= 0 ? "#eaf4ee" : "#f9eeeb";
+      const accent = spread >= 0 ? "#2f765d" : "#c77b68";
       const links = pick.articles
+        .slice(0, 3)
         .map((article) => {
           const url = safeLink(article.url);
           return url
-            ? `<li><a href="${escapeHtml(url)}">${escapeHtml(article.headline)}</a> — ${escapeHtml(article.source)}</li>`
+            ? `<li style="margin:0 0 4px"><a href="${escapeHtml(url)}" style="color:#2f765d;text-decoration:none;font-weight:600">${escapeHtml(article.headline)}</a> <span style="color:#8b968e">· ${escapeHtml(article.source)}</span></li>`
             : "";
         })
         .filter(Boolean)
         .join("");
       return `
-        <section style="padding:18px 0;border-bottom:1px solid #e6ebe6">
-          <h2 style="margin:0 0 8px;font-size:18px">
-            ${pick.rank}. ${escapeHtml(pick.ticker)}${companyLabel} · $${pick.price.toFixed(2)}
-          </h2>
-          <p style="margin:0 0 8px;color:#56645b">Signal score ${pick.score}/100 (not a probability) · As of ${escapeHtml(pick.priceAsOf)}</p>
-          <strong>Why it ranked</strong>
-          <ul>${pick.reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>
-          <strong>Risks to review</strong>
-          <ul>${pick.risks.map((risk) => `<li>${escapeHtml(risk)}</li>`).join("")}</ul>
-          ${links ? `<strong>Sources</strong><ul>${links}</ul>` : ""}
-        </section>`;
+        <div style="margin:0 0 14px;background:#ffffff;border:1px solid #e6ebe5;border-left:4px solid ${accent};border-radius:10px;padding:16px">
+          <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
+            <tr>
+              <td style="vertical-align:top">
+                <span style="display:inline-block;background:#edf4ef;color:#2e6b4f;font-size:11px;font-weight:800;border-radius:6px;padding:3px 7px;margin-right:6px">#${pick.rank}</span>
+                <span style="font-size:16px;font-weight:800;color:#1b2824">${escapeHtml(pick.ticker)}</span>
+                ${companyName ? `<span style="font-size:12px;color:#68776e"> · ${escapeHtml(companyName)}</span>` : ""}
+                <div style="margin-top:4px;font-size:10px;font-weight:700;color:#7a887f;text-transform:uppercase;letter-spacing:0.6px">${escapeHtml(sector)}</div>
+              </td>
+              <td style="vertical-align:top;text-align:right;white-space:nowrap">
+                <div style="font-size:15px;font-weight:800;color:#1b2824">$${pick.price.toFixed(2)}</div>
+                <span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;background:${moveBg};color:${moveColor};font-size:11px;font-weight:700">${formatPct(pick.changePercent)} · ${spread >= 0 ? "+" : ""}${spread.toFixed(1)} pp</span>
+              </td>
+            </tr>
+          </table>
+
+          <div style="margin:12px 0;background:#f5f8f5;border-radius:6px;padding:8px 10px">
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
+              <tr>
+                <td style="font-size:11px;color:#6b7970;font-weight:600;width:110px">Signal ${pick.score}/100</td>
+                <td style="padding-left:8px">
+                  <div style="height:6px;background:#e3eae3;border-radius:999px;overflow:hidden">
+                    <div style="height:6px;width:${Math.max(0, Math.min(100, pick.score))}%;background:#2f765d;border-radius:999px"></div>
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </div>
+
+          <div style="font-size:12px;line-height:1.5;color:#415248">
+            <strong style="color:#25382e">Why it ranked</strong>
+            <ul style="margin:4px 0 8px;padding-left:18px;color:#526359">${pick.reasons.map((reason) => `<li style="margin:0 0 3px">${escapeHtml(reason)}</li>`).join("")}</ul>
+            <strong style="color:#7d4f2b">Risks to review</strong>
+            <ul style="margin:4px 0 ${links ? "8px" : "0"};padding-left:18px;color:#805a46">${pick.risks.map((risk) => `<li style="margin:0 0 3px">${escapeHtml(risk)}</li>`).join("")}</ul>
+            ${links ? `<strong style="color:#25382e">Recent news</strong><ul style="margin:4px 0 0;padding-left:18px">${links}</ul>` : ""}
+          </div>
+        </div>`;
     })
     .join("");
 
@@ -176,31 +261,53 @@ export async function sendDailyBriefingEmail(
     .map((pick) => {
       const companyName = getCompanyName(pick.ticker);
       const companyLabel = companyName ? ` — ${companyName}` : "";
-      return `${pick.rank}. ${pick.ticker}${companyLabel} ($${pick.price.toFixed(2)}) — score ${pick.score}/100\n${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`;
+      return `${pick.rank}. ${pick.ticker}${companyLabel} ($${pick.price.toFixed(2)}, ${formatPct(pick.changePercent)}) — score ${pick.score}/100\n${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`;
     })
     .join("\n\n");
-  const subject = `Marketbrief: ${briefing.picks.length} stock research ideas for ${briefing.date}`;
+  const subject = `Marketbrief: ${briefing.picks.length} stock research ideas · ${briefing.date}`;
+  const dataAsOfLabel = formatEtDateTime(briefing.dataAsOf);
 
   await sendEmail({
     to: email,
     subject,
+    headers: {
+      "List-Unsubscribe": `<${unsubscribeUrl}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
     text: [
-      `Daily U.S. stock research — ${briefing.date}`,
+      `Marketbrief — ${briefing.date} (Data as of ${dataAsOfLabel})`,
       briefing.marketSummary,
-      `Data as of ${briefing.dataAsOf}.`,
-      `Coverage: ${briefing.sourceCoverage}`,
       plainPicks || "No stocks met the evidence threshold today.",
+      `Open full briefing: ${config.appBaseUrl}`,
       `Informational research only; not investment advice. Unsubscribe: ${unsubscribeUrl}`,
     ].join("\n\n"),
     html: `
-      <div style="font-family:Arial,sans-serif;max-width:680px;margin:auto;color:#24342b">
-        <p style="color:#66806e;font-size:12px;font-weight:bold;letter-spacing:1px">MARKETBRIEF · ${escapeHtml(briefing.date)}</p>
-        <h1 style="font-size:25px">Daily U.S. stock research</h1>
-        <p>${escapeHtml(briefing.marketSummary)}</p>
-        <p style="color:#68766d;font-size:13px">Data as of ${escapeHtml(briefing.dataAsOf)}. Coverage: ${escapeHtml(briefing.sourceCoverage)}</p>
-        ${renderedPicks || "<p>No stocks met today's evidence threshold. We did not force a top-10 list.</p>"}
-        <p style="margin-top:24px;color:#748078;font-size:12px">Marketbrief provides general research information, not individualized financial advice or a guarantee of returns.</p>
-        <p style="font-size:12px"><a href="${escapeHtml(config.appBaseUrl)}">Open the full briefing</a> · <a href="${escapeHtml(unsubscribeUrl)}">Unsubscribe</a></p>
+      <div style="background:#f4f6f3;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1b2824">
+        <div style="max-width:640px;margin:0 auto">
+          <div style="background:#182720;border-radius:12px 12px 0 0;padding:22px 24px;color:#edf4ef">
+            <p style="margin:0 0 6px;color:#7fd0a9;font-size:11px;font-weight:700;letter-spacing:1.3px">MARKETBRIEF · ${escapeHtml(briefing.date)}</p>
+            <h1 style="margin:0 0 6px;font-size:22px;color:#ffffff;letter-spacing:-0.4px">Today&apos;s top ${briefing.picks.length} research ideas</h1>
+            <p style="margin:0;color:#b8c8be;font-size:12px">Data as of ${escapeHtml(dataAsOfLabel)} · Rules-based U.S. equities screen</p>
+          </div>
+
+          <div style="background:#ffffff;border:1px solid #e6ebe5;border-top:0;padding:16px 20px;margin-bottom:14px;border-radius:0 0 12px 12px">
+            <div style="font-size:10px;font-weight:700;color:#7b8a81;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">Market pulse</div>
+            <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
+              <tr>${benchmarkCells}</tr>
+            </table>
+          </div>
+
+          ${renderedPicks || '<div style="background:#ffffff;border:1px solid #e6ebe5;border-radius:10px;padding:20px;font-size:13px;color:#5d6c63">No stocks met today&apos;s evidence threshold. We did not force a top-10 list.</div>'}
+
+          <div style="text-align:center;margin:20px 0 18px">
+            <a href="${escapeHtml(config.appBaseUrl)}" style="display:inline-block;padding:12px 22px;background:#2f765d;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:700">Open full interactive briefing →</a>
+          </div>
+
+          <div style="padding:14px 16px;border-top:1px solid #dde3dd;font-size:11px;line-height:1.6;color:#7d8a81;text-align:center">
+            <p style="margin:0 0 6px">Marketbrief provides general research information — not individualized financial advice or a promise of returns.</p>
+            <p style="margin:0"><a href="${escapeHtml(config.appBaseUrl)}/methodology" style="color:#2f765d;text-decoration:none">Methodology</a> · <a href="${escapeHtml(unsubscribeUrl)}" style="color:#7d8a81;text-decoration:underline">Unsubscribe</a></p>
+          </div>
+        </div>
       </div>`,
   });
 }

@@ -128,6 +128,10 @@ function App() {
   const [noticeIsError, setNoticeIsError] = useState(false);
   const [subscriptionLoading, setSubscriptionLoading] = useState(false);
   const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
+  const [previousPicks, setPreviousPicks] = useState<
+    Array<{ ticker: string; rank: number; score: number }>
+  >([]);
+  const [comparisonLabel, setComparisonLabel] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null);
   const [apiError, setApiError] = useState("");
@@ -204,9 +208,13 @@ function App() {
         if (!response.ok) throw new Error("Could not load the latest briefing.");
         const result = (await response.json()) as {
           briefing: DailyBriefing | null;
+          previousPicks?: Array<{ ticker: string; rank: number; score: number }>;
+          comparisonLabel?: string | null;
         };
         if (active) {
           setBriefing(result.briefing);
+          setPreviousPicks(result.previousPicks ?? []);
+          setComparisonLabel(result.comparisonLabel ?? null);
           setApiError("");
         }
       } catch (error) {
@@ -561,6 +569,7 @@ function App() {
             apiStatus={apiStatus}
             briefing={briefing}
             compareTickers={compareTickers}
+            comparisonLabel={comparisonLabel}
             dateLabel={dateLabel}
             email={email}
             notice={notice}
@@ -572,6 +581,7 @@ function App() {
             onToggleCompare={toggleCompare}
             onToggleWatchlist={toggleWatchlist}
             picks={normalizedPicks}
+            previousPicks={previousPicks}
             scheduleLabel={scheduleLabel}
             subscriptionLoading={subscriptionLoading}
             watchlist={watchlist}
@@ -681,6 +691,8 @@ function Overview({
   subscriptionLoading,
   briefing,
   picks,
+  previousPicks,
+  comparisonLabel,
   apiStatus,
   apiError,
   scheduleLabel,
@@ -700,6 +712,8 @@ function Overview({
   subscriptionLoading: boolean;
   briefing: DailyBriefing | null;
   picks: StockPick[];
+  previousPicks: Array<{ ticker: string; rank: number; score: number }>;
+  comparisonLabel: string | null;
   apiStatus: ApiStatus | null;
   apiError: string;
   scheduleLabel: string;
@@ -1229,21 +1243,31 @@ function Overview({
 
                   {filteredPicks.length > 0 ? (
                     <div className="ranked-picks" aria-label="Ranked stock ideas">
-                      {filteredPicks.map((pick) => (
-                        <StockPickCard
-                          expanded={expandedTickers.has(pick.ticker)}
-                          isCompared={compareTickers.includes(pick.ticker)}
-                          isWatched={watchlist.includes(pick.ticker)}
-                          key={pick.ticker}
-                          onOpenDetail={() => onOpenTicker(pick.ticker)}
-                          onToggleCompare={() => onToggleCompare(pick.ticker)}
-                          onToggleExpand={() => toggleCardExpanded(pick.ticker)}
-                          onToggleWatchlist={() =>
-                            onToggleWatchlist(pick.ticker)
-                          }
-                          pick={pick}
-                        />
-                      ))}
+                      {filteredPicks.map((pick) => {
+                        const prev =
+                          previousPicks.length > 0
+                            ? previousPicks.find(
+                                (item) => item.ticker === pick.ticker,
+                              ) ?? null
+                            : undefined;
+                        return (
+                          <StockPickCard
+                            comparisonLabel={comparisonLabel}
+                            expanded={expandedTickers.has(pick.ticker)}
+                            isCompared={compareTickers.includes(pick.ticker)}
+                            isWatched={watchlist.includes(pick.ticker)}
+                            key={pick.ticker}
+                            onOpenDetail={() => onOpenTicker(pick.ticker)}
+                            onToggleCompare={() => onToggleCompare(pick.ticker)}
+                            onToggleExpand={() => toggleCardExpanded(pick.ticker)}
+                            onToggleWatchlist={() =>
+                              onToggleWatchlist(pick.ticker)
+                            }
+                            pick={pick}
+                            previousPick={prev}
+                          />
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="empty-filter-state">

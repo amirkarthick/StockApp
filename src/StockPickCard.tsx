@@ -11,6 +11,8 @@ import { Icon, MoveSparkline } from "./icons";
 
 export function StockPickCard({
   pick,
+  previousPick,
+  comparisonLabel,
   expanded,
   isWatched: _isWatched,
   isCompared,
@@ -20,6 +22,8 @@ export function StockPickCard({
   onOpenDetail,
 }: {
   pick: StockPick;
+  previousPick?: { ticker: string; rank: number; score: number } | null;
+  comparisonLabel?: string | null;
   expanded: boolean;
   isWatched: boolean;
   isCompared: boolean;
@@ -30,6 +34,10 @@ export function StockPickCard({
 }) {
   const companyName = getCompanyName(pick.ticker);
   const sector = pick.sector ?? getCompanySector(pick.ticker);
+  const isNew = previousPick === null;
+  const rankDelta = previousPick ? previousPick.rank - pick.rank : 0;
+  const scoreDelta = previousPick ? pick.score - previousPick.score : 0;
+  const vsText = comparisonLabel ? `vs ${comparisonLabel}` : "vs prior run";
 
   return (
     <article
@@ -51,6 +59,30 @@ export function StockPickCard({
             </h3>
             {companyName && <span className="company-name">{companyName}</span>}
             <span className="sector-tag">{sector}</span>
+            {isNew && (
+              <span
+                className="rank-delta-pill rank-new"
+                title={`Newly entered Top 10 ${vsText}`}
+              >
+                New
+              </span>
+            )}
+            {!isNew && rankDelta > 0 && (
+              <span
+                className="rank-delta-pill rank-up"
+                title={`Up ${rankDelta} spot${rankDelta === 1 ? "" : "s"} ${vsText}`}
+              >
+                ↑ {rankDelta}
+              </span>
+            )}
+            {!isNew && rankDelta < 0 && (
+              <span
+                className="rank-delta-pill rank-down"
+                title={`Down ${Math.abs(rankDelta)} spot${Math.abs(rankDelta) === 1 ? "" : "s"} ${vsText}`}
+              >
+                ↓ {Math.abs(rankDelta)}
+              </span>
+            )}
           </div>
           <span>Quote {formatEtDateTime(pick.priceAsOf)}</span>
         </div>
@@ -76,6 +108,14 @@ export function StockPickCard({
         <div>
           <span>Research signal</span>
           <strong>{pick.score}/100</strong>
+          {scoreDelta !== 0 && (
+            <span
+              className={`score-delta ${scoreDelta > 0 ? "value-up" : "value-down"}`}
+              title={`Score changed ${scoreDelta > 0 ? "+" : ""}${scoreDelta} ${vsText}`}
+            >
+              {scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta}
+            </span>
+          )}
         </div>
         <div aria-label={pick.scoreLabel} className="score-track" role="img">
           <span style={{ width: `${pick.score}%` }} />
