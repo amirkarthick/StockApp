@@ -1482,12 +1482,10 @@ function Overview({
                         <th>vs SPY</th>
                         <th>Score</th>
                         <th>Status</th>
-                        <th aria-label="Watchlist" />
                       </tr>
                     </thead>
                     <tbody>
                       {universeRows.map((row) => {
-                        const isWatched = watchlist.includes(row.ticker);
                         return (
                           <tr key={row.ticker}>
                             <td>
@@ -1543,23 +1541,6 @@ function Overview({
                               >
                                 {row.status}
                               </span>
-                            </td>
-                            <td>
-                              <button
-                                aria-label={
-                                  isWatched
-                                    ? `Remove ${row.ticker} from watchlist`
-                                    : `Add ${row.ticker} to watchlist`
-                                }
-                                className={`icon-watch-btn ${isWatched ? "active" : ""}`}
-                                onClick={() => onToggleWatchlist(row.ticker)}
-                                type="button"
-                              >
-                                <Icon
-                                  name={isWatched ? "bookmark-filled" : "bookmark"}
-                                  size={14}
-                                />
-                              </button>
                             </td>
                           </tr>
                         );
@@ -1727,10 +1708,10 @@ function Overview({
 function StockPickCard({
   pick,
   expanded,
-  isWatched,
+  isWatched: _isWatched,
   isCompared,
   onToggleExpand,
-  onToggleWatchlist,
+  onToggleWatchlist: _onToggleWatchlist,
   onToggleCompare,
   onOpenDetail,
 }: {
@@ -1784,22 +1765,6 @@ function StockPickCard({
               {formatPercent(pick.changePercent)} · {formatSpread(pick.relativeChangePercent)} vs SPY
             </span>
           </div>
-          <button
-            aria-label={
-              isWatched
-                ? `Remove ${pick.ticker} from watchlist`
-                : `Add ${pick.ticker} to watchlist`
-            }
-            className={`icon-watch-btn ${isWatched ? "active" : ""}`}
-            onClick={onToggleWatchlist}
-            title={isWatched ? "Remove from watchlist" : "Add to watchlist"}
-            type="button"
-          >
-            <Icon
-              name={isWatched ? "bookmark-filled" : "bookmark"}
-              size={15}
-            />
-          </button>
         </div>
       </div>
 
@@ -1905,8 +1870,8 @@ function TickerDetailDrawer({
   candidate,
   history,
   spyChange,
-  isWatched,
-  onToggleWatchlist,
+  isWatched: _isWatched,
+  onToggleWatchlist: _onToggleWatchlist,
   onClose,
 }: {
   ticker: string;
@@ -2013,17 +1978,6 @@ function TickerDetailDrawer({
             {companyName && <p className="drawer-company">{companyName}</p>}
           </div>
           <div className="drawer-header-actions">
-            <button
-              className={`watch-pill-btn ${isWatched ? "active" : ""}`}
-              onClick={onToggleWatchlist}
-              type="button"
-            >
-              <Icon
-                name={isWatched ? "bookmark-filled" : "bookmark"}
-                size={14}
-              />
-              {isWatched ? "Watching" : "Watch"}
-            </button>
             <button
               aria-label="Close detail drawer"
               className="drawer-close-btn"
@@ -2569,8 +2523,8 @@ function MonthlyCalendarHeatmap({
 }
 
 function HistoryPage({
-  watchlist,
-  onToggleWatchlist,
+  watchlist: _watchlist,
+  onToggleWatchlist: _onToggleWatchlist,
   onOpenTicker,
 }: {
   watchlist: string[];
@@ -2878,12 +2832,10 @@ function HistoryPage({
                       <th>vs SPY</th>
                       <th>Score</th>
                       <th>Top headline</th>
-                      <th aria-label="Watchlist" />
                     </tr>
                   </thead>
                   <tbody>
                     {normalizedDayPicks.map((pick) => {
-                      const isWatched = watchlist.includes(pick.ticker);
                       const firstArticle = pick.articles[0];
                       return (
                         <tr key={pick.ticker}>
@@ -2931,23 +2883,6 @@ function HistoryPage({
                           </td>
                           <td className="history-headline-cell">
                             {firstArticle ? firstArticle.headline : "—"}
-                          </td>
-                          <td>
-                            <button
-                              aria-label={
-                                isWatched
-                                  ? `Remove ${pick.ticker} from watchlist`
-                                  : `Add ${pick.ticker} to watchlist`
-                              }
-                              className={`icon-watch-btn ${isWatched ? "active" : ""}`}
-                              onClick={() => onToggleWatchlist(pick.ticker)}
-                              type="button"
-                            >
-                              <Icon
-                                name={isWatched ? "bookmark-filled" : "bookmark"}
-                                size={14}
-                              />
-                            </button>
                           </td>
                         </tr>
                       );
