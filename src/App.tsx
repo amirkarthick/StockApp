@@ -402,7 +402,6 @@ function App() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [compareTickers, setCompareTickers] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
-  const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     const attr = document.documentElement.getAttribute("data-theme");
     return attr === "dark" ? "dark" : "light";
@@ -431,16 +430,6 @@ function App() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
-
-  // Close subscribe modal on Escape
-  useEffect(() => {
-    if (!subscribeOpen) return;
-    function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setSubscribeOpen(false);
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [subscribeOpen]);
 
   // Close profile menu on outside click or Escape
   useEffect(() => {
@@ -759,17 +748,6 @@ function App() {
               {statusText}
             </span>
             <button
-              className="topbar-subscribe-btn"
-              onClick={() => {
-                setNotice("");
-                setSubscribeOpen(true);
-              }}
-              type="button"
-            >
-              <Icon name="mail" size={14} />
-              <span>Subscribe</span>
-            </button>
-            <button
               aria-label={
                 theme === "dark"
                   ? "Switch to light mode"
@@ -843,14 +821,22 @@ function App() {
         {page === "overview" && (
           <Overview
             apiError={apiError}
+            apiStatus={apiStatus}
             briefing={briefing}
             compareTickers={compareTickers}
             dateLabel={dateLabel}
+            email={email}
+            notice={notice}
+            noticeIsError={noticeIsError}
+            onEmailChange={setEmail}
             onNavigate={navigate}
             onOpenTicker={openTickerDrawer}
+            onSubscribe={handleSubscribe}
             onToggleCompare={toggleCompare}
             onToggleWatchlist={toggleWatchlist}
             picks={normalizedPicks}
+            scheduleLabel={scheduleLabel}
+            subscriptionLoading={subscriptionLoading}
             watchlist={watchlist}
           />
         )}
@@ -934,85 +920,6 @@ function App() {
         />
       )}
 
-      {subscribeOpen && (
-        <div
-          className="compare-backdrop"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setSubscribeOpen(false);
-          }}
-          role="presentation"
-        >
-          <div
-            aria-label="Subscribe to Marketbrief"
-            className="subscribe-modal"
-            role="dialog"
-          >
-            <button
-              aria-label="Close subscribe modal"
-              className="drawer-close-btn subscribe-modal-close"
-              onClick={() => setSubscribeOpen(false)}
-              type="button"
-            >
-              <Icon name="close" size={17} />
-            </button>
-            <div className="email-card subscribe-modal-card">
-              <div className="email-card-head">
-                <span className="email-icon">
-                  <Icon name="mail" size={19} />
-                </span>
-                <span className="email-state">
-                  {apiStatus?.emailProviderConfigured
-                    ? "EMAIL READY"
-                    : "EMAIL PAUSED"}
-                </span>
-              </div>
-              <h3>A calmer inbox starts here.</h3>
-              <p>
-                Evidence-backed stock-research briefings, delivered{" "}
-                {scheduleLabel.charAt(0).toLowerCase()}
-                {scheduleLabel.slice(1)}.
-              </p>
-              <form className="email-form" onSubmit={handleSubscribe}>
-                <label className="sr-only" htmlFor="briefing-email-modal">
-                  Email address
-                </label>
-                <input
-                  autoComplete="email"
-                  autoFocus
-                  id="briefing-email-modal"
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.com"
-                  required
-                  type="email"
-                  value={email}
-                />
-                <button disabled={subscriptionLoading} type="submit">
-                  {subscriptionLoading ? "Sending…" : "Notify me"}{" "}
-                  {!subscriptionLoading && <Icon name="arrow" size={16} />}
-                </button>
-              </form>
-              {notice ? (
-                <p
-                  className={`form-notice ${noticeIsError ? "error" : ""}`}
-                  role="status"
-                >
-                  {notice}
-                </p>
-              ) : (
-                <span className="email-footnote">
-                  {scheduleLabel} · Double opt-in confirmation
-                </span>
-              )}
-              <div className="email-divider" />
-              <div className="privacy-note">
-                <Icon name="shield" size={15} />
-                <span>Your email stays yours. No spam, ever.</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {selectedTicker && (
         <TickerDetailDrawer
           candidate={drawerCandidate}
@@ -1031,10 +938,18 @@ function App() {
 
 function Overview({
   dateLabel,
+  email,
+  notice,
+  noticeIsError,
+  subscriptionLoading,
   briefing,
   picks,
+  apiStatus,
   apiError,
+  scheduleLabel,
   watchlist,
+  onEmailChange,
+  onSubscribe,
   onNavigate,
   onToggleWatchlist,
   onToggleCompare,
@@ -1042,11 +957,19 @@ function Overview({
   onOpenTicker,
 }: {
   dateLabel: string;
+  email: string;
+  notice: string;
+  noticeIsError: boolean;
+  subscriptionLoading: boolean;
   briefing: DailyBriefing | null;
   picks: StockPick[];
+  apiStatus: ApiStatus | null;
   apiError: string;
+  scheduleLabel: string;
   watchlist: string[];
   compareTickers: string[];
+  onEmailChange: (value: string) => void;
+  onSubscribe: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   onNavigate: (page: Page) => void;
   onToggleWatchlist: (symbol: string) => void;
   onToggleCompare: (symbol: string) => void;
@@ -1340,7 +1263,7 @@ function Overview({
         </span>
       </section>
 
-      <section className="ideas-layout ideas-layout-full">
+      <section className="ideas-layout">
         <div className="ideas-column">
           {briefing && picks.length > 0 ? (
             <>
@@ -1687,39 +1610,92 @@ function Overview({
               <p>{briefing.sourceCoverage}</p>
             </div>
           )}
+        </div>
 
-          <div className="overview-meta-row">
-            <div className="principle-card">
-              <div className="principle-icon">
-                <Icon name="spark" size={17} />
-              </div>
-              <div>
-                <strong>Every idea earns its place.</strong>
-                <p>
-                  We publish the exact weights, keyword lists, sources, and
-                  risks behind every score.
-                </p>
-                <button
-                  className="inline-link"
-                  onClick={() => onNavigate("methodology")}
-                  type="button"
-                >
-                  View scoring weights <Icon name="arrow" size={14} />
-                </button>
-              </div>
+        <aside className="right-column sticky-sidebar">
+          <div className="email-card">
+            <div className="email-card-head">
+              <span className="email-icon">
+                <Icon name="mail" size={19} />
+              </span>
+              <span className="email-state">
+                {apiStatus?.emailProviderConfigured
+                  ? "EMAIL READY"
+                  : "EMAIL PAUSED"}
+              </span>
             </div>
-            <div className="disclaimer-card">
-              <div className="disclaimer-title">
-                <Icon name="shield" size={15} />
-                <strong>Thoughtful by design</strong>
-              </div>
-              <p>
-                Marketbrief is a research companion—not financial advice or a
-                promise of returns.
+            <h3>A calmer inbox starts here.</h3>
+            <p>
+              Evidence-backed stock-research briefings, delivered{" "}
+              {scheduleLabel.charAt(0).toLowerCase()}
+              {scheduleLabel.slice(1)}.
+            </p>
+            <form className="email-form" onSubmit={onSubscribe}>
+              <label className="sr-only" htmlFor="briefing-email">
+                Email address
+              </label>
+              <input
+                autoComplete="email"
+                id="briefing-email"
+                onChange={(event) => onEmailChange(event.target.value)}
+                placeholder="you@example.com"
+                required
+                type="email"
+                value={email}
+              />
+              <button disabled={subscriptionLoading} type="submit">
+                {subscriptionLoading ? "Sending…" : "Notify me"}{" "}
+                {!subscriptionLoading && <Icon name="arrow" size={16} />}
+              </button>
+            </form>
+            {notice ? (
+              <p
+                className={`form-notice ${noticeIsError ? "error" : ""}`}
+                role="status"
+              >
+                {notice}
               </p>
+            ) : (
+              <span className="email-footnote">
+                {scheduleLabel} · Double opt-in confirmation
+              </span>
+            )}
+            <div className="email-divider" />
+            <div className="privacy-note">
+              <Icon name="shield" size={15} />
+              <span>Your email stays yours. No spam, ever.</span>
             </div>
           </div>
-        </div>
+          <div className="principle-card">
+            <div className="principle-icon">
+              <Icon name="spark" size={17} />
+            </div>
+            <div>
+              <strong>Every idea earns its place.</strong>
+              <p>
+                We publish the exact weights, keyword lists, sources, and risks
+                behind every score.
+              </p>
+              <button
+                className="inline-link"
+                onClick={() => onNavigate("methodology")}
+                type="button"
+              >
+                View scoring weights <Icon name="arrow" size={14} />
+              </button>
+            </div>
+          </div>
+          <div className="disclaimer-card">
+            <div className="disclaimer-title">
+              <Icon name="shield" size={15} />
+              <strong>Thoughtful by design</strong>
+            </div>
+            <p>
+              Marketbrief is a research companion—not financial advice or a
+              promise of returns.
+            </p>
+          </div>
+        </aside>
       </section>
       <footer className="page-footer">
         <span>Built for clearer research, not quicker trades.</span>
