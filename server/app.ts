@@ -1,11 +1,13 @@
 import express, { type Request, type Response } from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   activateSubscriber,
+  addActiveSubscriber,
   beginDelivery,
   deactivateSubscriber,
+  deleteSubscriber,
   findSubscriber,
   findSubscriberByVerificationToken,
   finishDelivery,
@@ -14,8 +16,10 @@ import {
   getBriefingsByMonth,
   getLatestBriefing,
   getRecentBriefings,
+  listAllSubscribers,
   listBriefingDates,
   savePendingSubscriber,
+  setSubscriberActive,
 } from "./db.js";
 import { getCompanySector } from "./company-names.js";
 import {
@@ -42,6 +46,102 @@ const subscribeLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many subscription requests. Try again later." },
 });
+
+const adminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many login attempts. Try again later." },
+});
+
+const ADMIN_COOKIE_NAME = "marketbrief_admin";
+const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function getAdminSecret(): string {
+  return config.adminPassword || config.adminApiKey;
+}
+
+function signAdminSession(secret: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ exp: Date.now() + ADMIN_SESSION_TTL_MS }),
+  ).toString("base64url");
+  const sig = createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminSession(token: string | undefined, secret: string): boolean {
+  if (!token || !secret) return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [payload, suppliedSig] = parts;
+  if (!payload || !suppliedSig) return false;
+  const expectedSig = createHmac("sha256", secret)
+    .update(payload)
+    .digest("base64url");
+  if (!safeEqual(suppliedSig, expectedSig)) return false;
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    ) as { exp?: number };
+    return typeof decoded.exp === "number" && decoded.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function isAdminAuthenticated(request: Request): boolean {
+  const secret = getAdminSecret();
+  if (!secret) return false;
+  const authorization = request.get("authorization") ?? "";
+  const suppliedKey = authorization.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length)
+    : "";
+  if (suppliedKey && config.adminApiKey && safeEqual(suppliedKey, config.adminApiKey)) {
+    return true;
+  }
+  const cookies = parseCookies(request.get("cookie"));
+  return verifyAdminSession(cookies[ADMIN_COOKIE_NAME], secret);
+}
+
+function setAdminCookie(response: Response, token: string): void {
+  const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
+  const parts = [
+    `${ADMIN_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${Math.floor(ADMIN_SESSION_TTL_MS / 1000)}`,
+  ];
+  if (isProd) parts.push("Secure");
+  response.setHeader("Set-Cookie", parts.join("; "));
+}
+
+function clearAdminCookie(response: Response): void {
+  const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
+  const parts = [
+    `${ADMIN_COOKIE_NAME}=`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0",
+  ];
+  if (isProd) parts.push("Secure");
+  response.setHeader("Set-Cookie", parts.join("; "));
+}
 
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -421,12 +521,131 @@ app.get("/api/cron/daily", async (request, response) => {
   }
 });
 
+app.get("/api/admin/session", (request: Request, response: Response) => {
+  response.json({
+    authenticated: isAdminAuthenticated(request),
+    configured: getAdminSecret().length > 0,
+  });
+});
+
+app.post(
+  "/api/admin/login",
+  adminLoginLimiter,
+  (request: Request, response: Response) => {
+    const secret = getAdminSecret();
+    if (!secret) {
+      response
+        .status(503)
+        .json({ error: "Admin access is not configured on this server." });
+      return;
+    }
+    const password =
+      typeof request.body?.password === "string"
+        ? request.body.password.trim()
+        : "";
+    if (!password || !safeEqual(password, secret)) {
+      response.status(401).json({ error: "Invalid admin key or password." });
+      return;
+    }
+    setAdminCookie(response, signAdminSession(secret));
+    response.json({ authenticated: true });
+  },
+);
+
+app.post("/api/admin/logout", (_request: Request, response: Response) => {
+  clearAdminCookie(response);
+  response.json({ authenticated: false });
+});
+
+app.get("/api/admin/subscribers", async (request: Request, response: Response) => {
+  if (!isAdminAuthenticated(request)) {
+    response.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const rows = await listAllSubscribers();
+  const activeCount = rows.filter((r) => r.active === 1).length;
+  const pendingCount = rows.filter((r) => r.active === 0 && !r.verified_at).length;
+  const inactiveCount = rows.filter((r) => r.active === 0 && Boolean(r.verified_at)).length;
+  const totalSent = rows.reduce((sum, r) => sum + r.sent_count, 0);
+  response.json({
+    subscribers: rows,
+    summary: {
+      total: rows.length,
+      active: activeCount,
+      pending: pendingCount,
+      unsubscribed: inactiveCount,
+      totalSent,
+    },
+  });
+});
+
+app.post("/api/admin/subscribers", async (request: Request, response: Response) => {
+  if (!isAdminAuthenticated(request)) {
+    response.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const email =
+    typeof request.body?.email === "string"
+      ? request.body.email.trim().toLowerCase()
+      : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    response.status(400).json({ error: "Enter a valid email address." });
+    return;
+  }
+  const unsubscribeToken = randomBytes(32).toString("hex");
+  await addActiveSubscriber(email, hashToken(unsubscribeToken));
+  response.status(201).json({ message: `${email} added as an active subscriber.` });
+});
+
+app.patch("/api/admin/subscribers", async (request: Request, response: Response) => {
+  if (!isAdminAuthenticated(request)) {
+    response.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const id = Number(request.body?.id);
+  const action =
+    typeof request.body?.action === "string" ? request.body.action : "";
+  if (!Number.isInteger(id) || id <= 0) {
+    response.status(400).json({ error: "Invalid subscriber ID." });
+    return;
+  }
+  if (action !== "activate" && action !== "deactivate") {
+    response.status(400).json({ error: "Invalid action." });
+    return;
+  }
+  const updated = await setSubscriberActive(id, action === "activate");
+  if (!updated) {
+    response.status(404).json({ error: "Subscriber not found." });
+    return;
+  }
+  response.json({
+    message:
+      action === "activate"
+        ? "Subscriber activated."
+        : "Subscriber paused/deactivated.",
+  });
+});
+
+app.delete("/api/admin/subscribers", async (request: Request, response: Response) => {
+  if (!isAdminAuthenticated(request)) {
+    response.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const id = Number(request.body?.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    response.status(400).json({ error: "Invalid subscriber ID." });
+    return;
+  }
+  const deleted = await deleteSubscriber(id);
+  if (!deleted) {
+    response.status(404).json({ error: "Subscriber not found." });
+    return;
+  }
+  response.json({ message: "Subscriber deleted." });
+});
+
 app.post("/api/admin/run", async (request: Request, response: Response) => {
-  const authorization = request.get("authorization") ?? "";
-  const suppliedKey = authorization.startsWith("Bearer ")
-    ? authorization.slice("Bearer ".length)
-    : "";
-  if (!config.adminApiKey || !safeEqual(suppliedKey, config.adminApiKey)) {
+  if (!isAdminAuthenticated(request)) {
     response.status(404).json({ error: "Not found." });
     return;
   }

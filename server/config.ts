@@ -65,6 +65,7 @@ export const config = {
     "",
   ),
   adminApiKey: process.env.ADMIN_API_KEY?.trim() ?? "",
+  adminPassword: process.env.ADMIN_PASSWORD?.trim() ?? "",
   cronSecret: process.env.CRON_SECRET?.trim() ?? "",
   stockUniverse: getString(
     process.env.STOCK_UNIVERSE,

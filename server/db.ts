@@ -110,6 +110,30 @@ export async function getActiveSubscribers(): Promise<
   return (await getAdapter()).getActiveSubscribers();
 }
 
+export type { AdminSubscriberRow } from "./db-sqlite.js";
+
+export async function listAllSubscribers() {
+  return (await getAdapter()).listAllSubscribers();
+}
+
+export async function setSubscriberActive(
+  id: number,
+  active: boolean,
+): Promise<boolean> {
+  return (await getAdapter()).setSubscriberActive(id, active);
+}
+
+export async function addActiveSubscriber(
+  email: string,
+  unsubscribeTokenHash: string,
+): Promise<boolean> {
+  return (await getAdapter()).addActiveSubscriber(email, unsubscribeTokenHash);
+}
+
+export async function deleteSubscriber(id: number): Promise<boolean> {
+  return (await getAdapter()).deleteSubscriber(id);
+}
+
 export async function beginDelivery(
   briefingId: number,
   subscriberId: number,

@@ -63,4 +63,22 @@ test("persists briefings and subscription delivery state", async () => {
   assert.equal(byMonth.length, 1);
   assert.equal(byMonth[0]?.date, "2026-12-24");
   assert.equal((await database.getBriefingsByMonth("2025-01")).length, 0);
+
+  // Verify admin subscriber management helpers
+  assert.equal(
+    await database.addActiveSubscriber("friend@example.com", "friend-unsub"),
+    true,
+  );
+  const allSubs = await database.listAllSubscribers();
+  assert.equal(allSubs.length, 2);
+  const friend = allSubs.find((s) => s.email === "friend@example.com");
+  assert.ok(friend);
+  assert.equal(friend.active, 1);
+  assert.equal(await database.setSubscriberActive(friend.id, false), true);
+  assert.equal(
+    (await database.listAllSubscribers()).find((s) => s.id === friend.id)?.active,
+    0,
+  );
+  assert.equal(await database.deleteSubscriber(friend.id), true);
+  assert.equal((await database.listAllSubscribers()).length, 1);
 });

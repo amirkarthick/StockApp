@@ -29,6 +29,7 @@ import {
   DecisionToolsPanel,
   ResearchMetricsPanel,
 } from "./ResearchPanels";
+import { AdminPage } from "./AdminPage";
 import {
   extractDomain,
   formatEtDate,
@@ -43,7 +44,7 @@ import {
   saveStoredWatchlist,
 } from "./format";
 
-type Page = "overview" | "history" | "watchlist" | "methodology";
+type Page = "overview" | "history" | "watchlist" | "methodology" | "admin";
 type HistoryView = "daily" | "monthly";
 type DirectionFilter = "all" | "gainers" | "decliners" | "watchlist";
 type SortOption = "score" | "change" | "relative" | "ticker";
@@ -100,6 +101,7 @@ function pageFromPathname(pathname: string): Page {
   if (normalized === "/history") return "history";
   if (normalized === "/methodology") return "methodology";
   if (normalized === "/watchlist") return "watchlist";
+  if (normalized === "/admin") return "admin";
   return "overview";
 }
 
@@ -107,6 +109,7 @@ function pathForPage(page: Page): string {
   if (page === "history") return "/history";
   if (page === "methodology") return "/methodology";
   if (page === "watchlist") return "/watchlist";
+  if (page === "admin") return "/admin";
   return "/";
 }
 
@@ -662,7 +665,9 @@ function App() {
                   ? "History"
                   : page === "watchlist"
                     ? "My watchlist"
-                    : "Methodology"}
+                    : page === "admin"
+                      ? "Admin"
+                      : "Methodology"}
             </strong>
           </div>
           <div className="topbar-right">
@@ -710,6 +715,13 @@ function App() {
                     type="button"
                   >
                     <Icon name="compass" size={15} /> Methodology
+                  </button>
+                  <button
+                    onClick={() => navigate("admin")}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <Icon name="shield" size={15} /> Admin
                   </button>
                 </div>
               )}
@@ -765,6 +777,7 @@ function App() {
           />
         )}
         {page === "methodology" && <MethodologyPage />}
+        {page === "admin" && <AdminPage />}
       </main>
 
       {compareTickers.length > 0 && !compareOpen && (

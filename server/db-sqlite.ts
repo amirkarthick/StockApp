@@ -230,6 +230,91 @@ export async function getActiveSubscribers(): Promise<Array<{
   }>;
 }
 
+export interface AdminSubscriberRow {
+  id: number;
+  email: string;
+  active: number;
+  created_at: string;
+  verified_at: string | null;
+  sent_count: number;
+  failed_count: number;
+  last_sent_at: string | null;
+}
+
+export async function listAllSubscribers(): Promise<AdminSubscriberRow[]> {
+  return database
+    .prepare(
+      `SELECT
+         s.id,
+         s.email,
+         s.active,
+         s.created_at,
+         s.verified_at,
+         COALESCE(SUM(CASE WHEN d.status = 'sent' THEN 1 ELSE 0 END), 0) AS sent_count,
+         COALESCE(SUM(CASE WHEN d.status = 'failed' THEN 1 ELSE 0 END), 0) AS failed_count,
+         MAX(d.sent_at) AS last_sent_at
+       FROM subscribers s
+       LEFT JOIN deliveries d ON d.subscriber_id = s.id
+       GROUP BY s.id
+       ORDER BY s.created_at DESC`,
+    )
+    .all() as AdminSubscriberRow[];
+}
+
+export async function setSubscriberActive(
+  id: number,
+  active: boolean,
+): Promise<boolean> {
+  const result = active
+    ? database
+        .prepare(
+          `UPDATE subscribers
+           SET active = 1,
+               verification_token_hash = NULL,
+               verification_expires_at = NULL,
+               verified_at = COALESCE(verified_at, ?)
+           WHERE id = ?`,
+        )
+        .run(new Date().toISOString(), id)
+    : database
+        .prepare(`UPDATE subscribers SET active = 0 WHERE id = ?`)
+        .run(id);
+  return result.changes === 1;
+}
+
+export async function addActiveSubscriber(
+  email: string,
+  unsubscribeTokenHash: string,
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const result = database
+    .prepare(
+      `INSERT INTO subscribers
+         (email, active, verification_token_hash, verification_expires_at,
+          unsubscribe_token_hash, created_at, verified_at)
+       VALUES (?, 1, NULL, NULL, ?, ?, ?)
+       ON CONFLICT(email) DO UPDATE SET
+         active = 1,
+         verification_token_hash = NULL,
+         verification_expires_at = NULL,
+         verified_at = COALESCE(subscribers.verified_at, excluded.verified_at)`,
+    )
+    .run(email, unsubscribeTokenHash, now, now);
+  return result.changes === 1;
+}
+
+export async function deleteSubscriber(id: number): Promise<boolean> {
+  const tx = database.transaction((subscriberId: number) => {
+    database
+      .prepare(`DELETE FROM deliveries WHERE subscriber_id = ?`)
+      .run(subscriberId);
+    return database
+      .prepare(`DELETE FROM subscribers WHERE id = ?`)
+      .run(subscriberId);
+  });
+  return tx(id).changes === 1;
+}
+
 export async function beginDelivery(
   briefingId: number,
   subscriberId: number,

@@ -248,6 +248,99 @@ export async function getActiveSubscribers(): Promise<
   }));
 }
 
+export interface AdminSubscriberRow {
+  id: number;
+  email: string;
+  active: number;
+  created_at: string;
+  verified_at: string | null;
+  sent_count: number;
+  failed_count: number;
+  last_sent_at: string | null;
+}
+
+export async function listAllSubscribers(): Promise<AdminSubscriberRow[]> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT
+      s.id,
+      s.email,
+      s.active,
+      s.created_at,
+      s.verified_at,
+      COALESCE(SUM(CASE WHEN d.status = 'sent' THEN 1 ELSE 0 END), 0) AS sent_count,
+      COALESCE(SUM(CASE WHEN d.status = 'failed' THEN 1 ELSE 0 END), 0) AS failed_count,
+      MAX(d.sent_at) AS last_sent_at
+    FROM subscribers s
+    LEFT JOIN deliveries d ON d.subscriber_id = s.id
+    GROUP BY s.id
+    ORDER BY s.created_at DESC
+  `;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    email: String(row.email),
+    active: Number(row.active),
+    created_at: String(row.created_at),
+    verified_at: row.verified_at ? String(row.verified_at) : null,
+    sent_count: Number(row.sent_count ?? 0),
+    failed_count: Number(row.failed_count ?? 0),
+    last_sent_at: row.last_sent_at ? String(row.last_sent_at) : null,
+  }));
+}
+
+export async function setSubscriberActive(
+  id: number,
+  active: boolean,
+): Promise<boolean> {
+  await ensureSchema();
+  const rows = active
+    ? await sql`
+        UPDATE subscribers
+        SET active = 1,
+            verification_token_hash = NULL,
+            verification_expires_at = NULL,
+            verified_at = COALESCE(verified_at, ${new Date().toISOString()})
+        WHERE id = ${id}
+        RETURNING id
+      `
+    : await sql`
+        UPDATE subscribers
+        SET active = 0
+        WHERE id = ${id}
+        RETURNING id
+      `;
+  return rows.length === 1;
+}
+
+export async function addActiveSubscriber(
+  email: string,
+  unsubscribeTokenHash: string,
+): Promise<boolean> {
+  await ensureSchema();
+  const now = new Date().toISOString();
+  const rows = await sql`
+    INSERT INTO subscribers
+      (email, active, verification_token_hash, verification_expires_at,
+       unsubscribe_token_hash, created_at, verified_at)
+    VALUES
+      (${email}, 1, NULL, NULL, ${unsubscribeTokenHash}, ${now}, ${now})
+    ON CONFLICT (email) DO UPDATE SET
+      active = 1,
+      verification_token_hash = NULL,
+      verification_expires_at = NULL,
+      verified_at = COALESCE(subscribers.verified_at, EXCLUDED.verified_at)
+    RETURNING id
+  `;
+  return rows.length === 1;
+}
+
+export async function deleteSubscriber(id: number): Promise<boolean> {
+  await ensureSchema();
+  await sql`DELETE FROM deliveries WHERE subscriber_id = ${id}`;
+  const rows = await sql`DELETE FROM subscribers WHERE id = ${id} RETURNING id`;
+  return rows.length === 1;
+}
+
 export async function beginDelivery(
   briefingId: number,
   subscriberId: number,

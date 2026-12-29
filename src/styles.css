@@ -4038,3 +4038,142 @@ h1 {
     max-height: 92dvh;
   }
 }
+
+/* ── Admin Login & Subscriber Management ──────────────────── */
+.admin-login-card {
+  max-width: 440px;
+  margin-top: 22px;
+  padding: 24px;
+  border: 1px solid #e6ebe5;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.admin-login-form {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-login-form label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #31443a;
+}
+
+.admin-login-form input,
+.admin-add-form input {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid #e3e8e2;
+  border-radius: 6px;
+  background: #fff;
+  color: #23362c;
+  font-size: 13px;
+}
+
+.admin-login-hint {
+  color: #849088;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.admin-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-btn-flat {
+  margin-top: 0;
+}
+
+.admin-kpis {
+  margin-top: 20px;
+}
+
+.admin-panel {
+  margin-top: 14px;
+  display: grid;
+  gap: 14px;
+}
+
+.admin-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-add-form {
+  flex: 1 1 320px;
+  display: flex;
+  gap: 8px;
+  max-width: 520px;
+}
+
+.admin-filters {
+  margin-top: 0;
+}
+
+.admin-search {
+  flex: 0 1 240px;
+  height: 32px;
+}
+
+.admin-table-wrap {
+  margin-top: 0;
+}
+
+.admin-empty-cell {
+  text-align: center;
+  color: #818f86 !important;
+  padding: 24px !important;
+}
+
+.admin-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-action-btn {
+  padding: 4px 8px;
+  border: 1px solid #e2e8e2;
+  border-radius: 5px;
+  background: #fff;
+  color: #465b4f;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.admin-action-btn:hover {
+  background: #f3f7f3;
+}
+
+.admin-action-btn.admin-danger {
+  color: #9b4b3d;
+  border-color: #edd8d3;
+}
+
+.admin-action-btn.admin-danger:hover {
+  background: #fdf3f1;
+}
+
+@media (max-width: 640px) {
+  .admin-login-form input,
+  .admin-add-form input {
+    font-size: 16px;
+  }
+
+  .admin-add-form {
+    flex-direction: column;
+  }
+
+  .admin-search {
+    flex: 1 1 100%;
+    height: 38px;
+  }
+}
