@@ -713,22 +713,13 @@ function App() {
               investment advice.
             </p>
           </div>
-          <button
-            className="profile"
-            onClick={() => navigate("watchlist")}
-            title="Marketbrief U.S. equities"
-            type="button"
-          >
+          <div className="profile profile-static">
             <div className="avatar">MB</div>
             <div className="profile-copy">
               <strong>Marketbrief</strong>
-              <span>
-                {watchlist.length > 0
-                  ? `${watchlist.length} watched · Top 10`
-                  : "U.S. Equities · Top 10"}
-              </span>
+              <span>U.S. Equities · Top 10</span>
             </div>
-          </button>
+          </div>
         </div>
       </aside>
 

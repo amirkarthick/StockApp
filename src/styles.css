@@ -4877,3 +4877,26 @@ h1 {
 .empty-filter-actions .button-secondary {
   margin-top: 0;
 }
+
+.profile-static {
+  cursor: default;
+}
+
+.profile-static:hover {
+  background: transparent !important;
+}
+
+:root[data-theme="dark"] .watchlist-empty-icon {
+  background: #1b2d24;
+  border-color: #294135;
+  color: #74c69e;
+}
+
+:root[data-theme="dark"] .watchlist-empty strong {
+  color: #ebf1ed;
+}
+
+:root[data-theme="dark"] .watchlist-empty p,
+:root[data-theme="dark"] .watchlist-foot {
+  color: #96a69d;
+}
