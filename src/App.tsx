@@ -667,16 +667,16 @@ function App() {
           <button
             className="profile"
             onClick={() => navigate("watchlist")}
-            title="Open My watchlist"
+            title="Marketbrief U.S. equities"
             type="button"
           >
             <div className="avatar">MB</div>
             <div className="profile-copy">
-              <strong>Your workspace</strong>
+              <strong>Marketbrief</strong>
               <span>
                 {watchlist.length > 0
-                  ? `${watchlist.length} watched`
-                  : "Free preview"}
+                  ? `${watchlist.length} watched · Top 10`
+                  : `U.S. Equities · Top 10 of ${apiStatus?.universeCount ?? 39}`}
               </span>
             </div>
           </button>
@@ -741,8 +741,10 @@ function App() {
               {profileMenuOpen && (
                 <div className="profile-popover" role="menu">
                   <div className="popover-head">
-                    <strong>Your workspace</strong>
-                    <span>Saved locally in this browser</span>
+                    <strong>Marketbrief</strong>
+                    <span>
+                      U.S. Equities · Top 10 of {apiStatus?.universeCount ?? 39}
+                    </span>
                   </div>
                   <button
                     onClick={() => navigate("overview")}
