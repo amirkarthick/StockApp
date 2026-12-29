@@ -1325,7 +1325,6 @@ function Overview({
                       ["all", "All"],
                       ["gainers", "Gainers"],
                       ["decliners", "Decliners"],
-                      ["watchlist", `Watchlist (${watchlist.length})`],
                     ] as Array<[DirectionFilter, string]>
                   ).map(([id, label]) => (
                     <button
