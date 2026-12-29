@@ -742,8 +742,49 @@ export function HistoryPage({
                           <td>
                             <strong>{pick.score}/100</strong>
                           </td>
-                          <td className="history-headline-cell">
-                            {firstArticle ? firstArticle.headline : "—"}
+                          <td
+                            className="history-headline-cell"
+                            title={firstArticle ? firstArticle.headline : undefined}
+                          >
+                            {firstArticle ? (
+                              (() => {
+                                let safeUrl: string | null = null;
+                                try {
+                                  const parsed = new URL(firstArticle.url);
+                                  if (parsed.protocol === "https:") {
+                                    safeUrl = parsed.toString();
+                                  }
+                                } catch {
+                                  safeUrl = null;
+                                }
+                                return (
+                                  <span className="headline-tooltip-wrap">
+                                    {safeUrl ? (
+                                      <a
+                                        className="history-headline-link"
+                                        href={safeUrl}
+                                        rel="noreferrer"
+                                        target="_blank"
+                                      >
+                                        {firstArticle.headline}
+                                      </a>
+                                    ) : (
+                                      <span className="history-headline-text">
+                                        {firstArticle.headline}
+                                      </span>
+                                    )}
+                                    <span
+                                      className="headline-tooltip"
+                                      role="tooltip"
+                                    >
+                                      {firstArticle.headline}
+                                    </span>
+                                  </span>
+                                );
+                              })()
+                            ) : (
+                              "—"
+                            )}
                           </td>
                         </tr>
                       );
