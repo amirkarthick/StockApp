@@ -30,6 +30,7 @@ import {
   ResearchMetricsPanel,
 } from "./ResearchPanels";
 import { AdminPage } from "./AdminPage";
+import { downloadCsv } from "./exportCsv";
 import {
   extractDomain,
   formatEtDate,
@@ -246,6 +247,13 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
       return (
         <svg {...common}>
           <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      );
+    case "download":
+      return (
+        <svg {...common}>
+          <path d="M12 3v12m0 0-4-4m4 4 4-4" />
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
         </svg>
       );
     case "sun":
@@ -1316,6 +1324,76 @@ function Overview({
                     Universe ({getAllUniverseTickers().length})
                   </button>
                 </div>
+                <button
+                  className="export-csv-btn"
+                  onClick={() => {
+                    const dateStamp = briefing?.date ?? new Date().toISOString().slice(0, 10);
+                    if (viewMode === "picks") {
+                      downloadCsv(
+                        `marketbrief-top-picks-${dateStamp}.csv`,
+                        [
+                          "Rank",
+                          "Ticker",
+                          "Company",
+                          "Sector",
+                          "Price (USD)",
+                          "1D Move (%)",
+                          "vs SPY (pp)",
+                          "Signal Score",
+                          "News Tone",
+                          "Top Headline",
+                          "Risks",
+                        ],
+                        filteredPicks.map((pick) => [
+                          pick.rank,
+                          pick.ticker,
+                          getCompanyName(pick.ticker) ?? "",
+                          pick.sector ?? getCompanySector(pick.ticker),
+                          Number(pick.price.toFixed(2)),
+                          Number(pick.changePercent.toFixed(2)),
+                          Number(pick.relativeChangePercent.toFixed(2)),
+                          pick.score,
+                          pick.newsTone,
+                          pick.articles[0]?.headline ?? "",
+                          pick.risks.join(" | "),
+                        ]),
+                      );
+                    } else {
+                      downloadCsv(
+                        `marketbrief-universe-${dateStamp}.csv`,
+                        [
+                          "Ticker",
+                          "Company",
+                          "Sector",
+                          "Price (USD)",
+                          "1D Move (%)",
+                          "vs SPY (pp)",
+                          "Signal Score",
+                          "Status",
+                        ],
+                        universeRows.map((row) => [
+                          row.ticker,
+                          row.name,
+                          row.sector,
+                          row.price !== undefined ? Number(row.price.toFixed(2)) : "",
+                          row.changePercent !== undefined
+                            ? Number(row.changePercent.toFixed(2))
+                            : "",
+                          row.relativeChangePercent !== undefined
+                            ? Number(row.relativeChangePercent.toFixed(2))
+                            : "",
+                          row.score ?? "",
+                          row.status,
+                        ]),
+                      );
+                    }
+                  }}
+                  title="Download CSV (Excel & Google Sheets compatible)"
+                  type="button"
+                >
+                  <Icon name="download" size={14} />
+                  Export CSV
+                </button>
               </div>
 
               <div className="filter-row">
@@ -2812,6 +2890,41 @@ function HistoryPage({
                     );
                   })}
                 </div>
+                <button
+                  className="export-csv-btn"
+                  onClick={() => {
+                    downloadCsv(
+                      `marketbrief-history-${activeDayBriefing.date}${selectedSlot !== "latest" ? `-${selectedSlot}` : ""}.csv`,
+                      [
+                        "Rank",
+                        "Ticker",
+                        "Company",
+                        "Sector",
+                        "Price (USD)",
+                        "1D Move (%)",
+                        "vs SPY (pp)",
+                        "Signal Score",
+                        "Top Headline",
+                      ],
+                      normalizedDayPicks.map((pick) => [
+                        pick.rank,
+                        pick.ticker,
+                        getCompanyName(pick.ticker) ?? "",
+                        pick.sector ?? getCompanySector(pick.ticker),
+                        Number(pick.price.toFixed(2)),
+                        Number(pick.changePercent.toFixed(2)),
+                        Number(pick.relativeChangePercent.toFixed(2)),
+                        pick.score,
+                        pick.articles[0]?.headline ?? "",
+                      ]),
+                    );
+                  }}
+                  title="Download this day's briefing as CSV"
+                  type="button"
+                >
+                  <Icon name="download" size={14} />
+                  Export CSV
+                </button>
               </div>
 
               <DailySignalChart
@@ -2966,10 +3079,57 @@ function HistoryPage({
                     </div>
                     <h2>Most featured stocks</h2>
                   </div>
-                  <span className="demo-badge">
-                    <span />
-                    INFORMATIONAL ONLY
-                  </span>
+                  <div className="history-head-right">
+                    <span className="demo-badge">
+                      <span />
+                      INFORMATIONAL ONLY
+                    </span>
+                    <button
+                      className="export-csv-btn"
+                      onClick={() => {
+                        downloadCsv(
+                          `marketbrief-monthly-${selectedMonth}.csv`,
+                          [
+                            "Ticker",
+                            "Company",
+                            "Sector",
+                            "Days Featured",
+                            "Total Saved Days",
+                            "Avg Score",
+                            "Peak Score",
+                            "Best Rank",
+                            "First Date",
+                            "First Price (USD)",
+                            "Latest Date",
+                            "Latest Price (USD)",
+                            "Change Since First (%)",
+                          ],
+                          monthlySummary.map((item) => [
+                            item.ticker,
+                            getCompanyName(item.ticker) ?? "",
+                            item.sector,
+                            item.daysFeatured,
+                            monthlyDays.length,
+                            item.avgScore,
+                            item.peakScore,
+                            item.bestRank,
+                            item.firstDate,
+                            Number(item.firstPrice.toFixed(2)),
+                            item.latestDate,
+                            Number(item.latestPrice.toFixed(2)),
+                            item.daysFeatured > 1
+                              ? Number(item.priceChangePercent.toFixed(2))
+                              : "",
+                          ]),
+                        );
+                      }}
+                      title="Download monthly summary as CSV"
+                      type="button"
+                    >
+                      <Icon name="download" size={14} />
+                      Export CSV
+                    </button>
+                  </div>
                 </div>
                 <div className="universe-table-wrap history-table-inner">
                   <table className="universe-table">

@@ -4934,3 +4934,46 @@ h1 {
     position: static;
   }
 }
+
+/* ── Export CSV Button ─────────────────────────────────────── */
+.export-csv-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #dce6de;
+  border-radius: 7px;
+  background: #fff;
+  color: #315e47;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.export-csv-btn:hover {
+  border-color: #a9c7b4;
+  background: #f2f7f3;
+}
+
+.history-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+:root[data-theme="dark"] .export-csv-btn {
+  background: #17231d;
+  border-color: #2b3f34;
+  color: #79caa3;
+}
+
+:root[data-theme="dark"] .export-csv-btn:hover {
+  background: #1f3027;
+  border-color: #468a69;
+}
