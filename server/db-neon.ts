@@ -23,6 +23,17 @@ async function ensureSchema(): Promise<void> {
         )
       `,
       tx`
+        CREATE TABLE IF NOT EXISTS briefing_runs (
+          id SERIAL PRIMARY KEY,
+          date TEXT NOT NULL,
+          slot TEXT NOT NULL,
+          generated_at TEXT NOT NULL,
+          data_as_of TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          UNIQUE (date, slot)
+        )
+      `,
+      tx`
         CREATE TABLE IF NOT EXISTS subscribers (
           id SERIAL PRIMARY KEY,
           email TEXT NOT NULL UNIQUE,
@@ -56,16 +67,66 @@ async function ensureSchema(): Promise<void> {
   }
 }
 
+export type BriefingRunSlot = "morning" | "midday" | "evening";
+
+export interface BriefingRun {
+  slot: BriefingRunSlot;
+  generatedAt: string;
+  dataAsOf: string;
+  briefing: DailyBriefing;
+}
+
+function getRunSlot(isoTimestamp: string): BriefingRunSlot {
+  const date = new Date(isoTimestamp);
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone: config.scheduleTimeZone,
+    hour: "2-digit",
+    hour12: false,
+  }).format(Number.isNaN(date.getTime()) ? new Date() : date);
+  const hour = Number(hourStr);
+  if (hour < 12) return "morning";
+  if (hour < 17) return "midday";
+  return "evening";
+}
+
 export async function saveBriefing(briefing: DailyBriefing): Promise<void> {
   await ensureSchema();
+  const payload = JSON.stringify(briefing);
+  const slot = getRunSlot(briefing.generatedAt);
   await sql`
     INSERT INTO briefings (date, generated_at, data_as_of, payload_json)
-    VALUES (${briefing.date}, ${briefing.generatedAt}, ${briefing.dataAsOf}, ${JSON.stringify(briefing)})
+    VALUES (${briefing.date}, ${briefing.generatedAt}, ${briefing.dataAsOf}, ${payload})
     ON CONFLICT (date) DO UPDATE SET
       generated_at = EXCLUDED.generated_at,
       data_as_of = EXCLUDED.data_as_of,
       payload_json = EXCLUDED.payload_json
   `;
+  await sql`
+    INSERT INTO briefing_runs (date, slot, generated_at, data_as_of, payload_json)
+    VALUES (${briefing.date}, ${slot}, ${briefing.generatedAt}, ${briefing.dataAsOf}, ${payload})
+    ON CONFLICT (date, slot) DO UPDATE SET
+      generated_at = EXCLUDED.generated_at,
+      data_as_of = EXCLUDED.data_as_of,
+      payload_json = EXCLUDED.payload_json
+  `;
+}
+
+export async function getBriefingRunsByDate(
+  date: string,
+): Promise<BriefingRun[]> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT slot, generated_at, data_as_of, payload_json
+    FROM briefing_runs
+    WHERE date = ${date}
+    ORDER BY generated_at ASC
+  `;
+  return rows.map((row) => ({
+    slot: String(row.slot) as BriefingRunSlot,
+    generatedAt: String(row.generated_at),
+    dataAsOf: String(row.data_as_of),
+    briefing: JSON.parse(String(row.payload_json)) as DailyBriefing,
+  }));
 }
 
 export async function getLatestBriefing(): Promise<DailyBriefing | null> {

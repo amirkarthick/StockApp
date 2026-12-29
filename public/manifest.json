@@ -1,0 +1,17 @@
+{
+  "name": "Marketbrief — Daily Stock Insights",
+  "short_name": "Marketbrief",
+  "description": "Evidence-backed daily U.S. stock research briefings with transparent scoring, fundamentals, and history.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1512",
+  "theme_color": "#2f765d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

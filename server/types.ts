@@ -43,6 +43,7 @@ export interface StockPick {
   scoreBreakdown?: ScoreBreakdown;
   changePercent: number;
   relativeChangePercent: number;
+  sparkline?: number[];
   newsTone: "positive" | "mixed" | "negative" | "neutral";
   reasons: string[];
   risks: string[];
@@ -98,6 +99,11 @@ export interface UpcomingEarnings {
 export interface StockResearchMetrics {
   symbol: string;
   fetchedAt: string;
+  price?: number | null;
+  changePercent?: number | null;
+  previousClose?: number | null;
+  priceAsOf?: string | null;
+  sparkline?: number[];
   marketCapMillions: number | null;
   peTtm: number | null;
   forwardPe: number | null;

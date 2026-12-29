@@ -169,6 +169,35 @@ const researchCache = new Map<
 >();
 const RESEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 
+interface RawCandleResponse {
+  c?: number[];
+  s?: string;
+}
+
+export async function getRecentCloses(
+  symbol: string,
+  days = 14,
+): Promise<number[]> {
+  try {
+    const to = Math.floor(Date.now() / 1000);
+    const from = to - days * 24 * 60 * 60;
+    const params = new URLSearchParams({
+      symbol: symbol.trim().toUpperCase(),
+      resolution: "D",
+      from: String(from),
+      to: String(to),
+    });
+    const raw = await request<RawCandleResponse>(
+      `/stock/candle?${params.toString()}`,
+    );
+    if (raw?.s !== "ok" || !Array.isArray(raw.c)) return [];
+    return raw.c.filter((value) => typeof value === "number" && Number.isFinite(value));
+  } catch {
+    // Finnhub free plans may restrict /stock/candle; fail gracefully
+    return [];
+  }
+}
+
 export async function getStockResearchMetrics(
   symbol: string,
 ): Promise<StockResearchMetrics> {
@@ -184,7 +213,7 @@ export async function getStockResearchMetrics(
     .toISOString()
     .slice(0, 10);
 
-  const [metricResult, earningsResult, calendarResult] =
+  const [metricResult, earningsResult, calendarResult, quoteResult, candleResult] =
     await Promise.allSettled([
       request<RawMetricResponse>(
         `/stock/metric?symbol=${encodeURIComponent(normalized)}&metric=all`,
@@ -195,6 +224,8 @@ export async function getStockResearchMetrics(
       request<RawCalendarResponse>(
         `/calendar/earnings?symbol=${encodeURIComponent(normalized)}&from=${fromDate}&to=${toDate}`,
       ),
+      getQuote(normalized),
+      getRecentCloses(normalized, 30),
     ]);
 
   const m =
@@ -241,9 +272,19 @@ export async function getStockResearchMetrics(
     }
   }
 
+  const liveQuote =
+    quoteResult.status === "fulfilled" ? quoteResult.value : null;
+  const sparkline =
+    candleResult.status === "fulfilled" ? candleResult.value : [];
+
   const data: StockResearchMetrics = {
     symbol: normalized,
     fetchedAt: new Date().toISOString(),
+    price: liveQuote?.price ?? null,
+    changePercent: liveQuote?.changePercent ?? null,
+    previousClose: liveQuote?.previousClose ?? null,
+    priceAsOf: liveQuote?.asOf ?? null,
+    sparkline,
     marketCapMillions: asNumber(m.marketCapitalization),
     peTtm: asNumber(m.peTTM) ?? asNumber(m.peBasicExclExtraTTM),
     forwardPe: asNumber(m.forwardPE),

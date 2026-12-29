@@ -64,6 +64,11 @@ test("persists briefings and subscription delivery state", async () => {
   assert.equal(byMonth[0]?.date, "2026-12-24");
   assert.equal((await database.getBriefingsByMonth("2025-01")).length, 0);
 
+  // Verify intraday briefing_runs tracking
+  const runs = await database.getBriefingRunsByDate("2026-12-24");
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0]?.briefing.date, "2026-12-24");
+
   // Verify admin subscriber management helpers
   assert.equal(
     await database.addActiveSubscriber("friend@example.com", "friend-unsub"),

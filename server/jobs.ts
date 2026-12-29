@@ -14,6 +14,7 @@ import {
   getBenchmark,
   getQuote,
   getMarketNews,
+  getRecentCloses,
 } from "./providers/finnhub.js";
 import { sendDailyBriefingEmail } from "./mail.js";
 import type {
@@ -168,11 +169,22 @@ async function buildBriefing(): Promise<DailyBriefing> {
   if (spyChange === undefined) {
     throw new Error("SPY benchmark is unavailable; daily stock ranking not generated.");
   }
-  const { picks, summaries } = scoreAllCandidates(
+  const { picks: rawPicks, summaries } = scoreAllCandidates(
     candidateInputs,
     MAX_SHORTLIST_SIZE,
     spyChange,
   );
+  const candleResults = await mapConcurrent(rawPicks, 5, (pick) =>
+    getRecentCloses(pick.ticker, 14),
+  );
+  const picks = rawPicks.map((pick, index) => {
+    const res = candleResults[index];
+    const sparkline =
+      res?.status === "fulfilled" && res.value.length >= 2
+        ? res.value
+        : undefined;
+    return sparkline ? { ...pick, sparkline } : pick;
+  });
   if (picks.length === 0) {
     warnings.push(
       "No stocks in the configured universe had both recent company-specific news and a valid quote above the research threshold.",

@@ -275,20 +275,69 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
 
 /**
  * Minimalist inline SVG price-move sparkline.
- * Uses previousClose -> price trajectory when available so no historical points are fabricated.
+ * Plots real closing prices when available; otherwise renders the 1D move curve.
  */
 function MoveSparkline({
   changePercent,
+  points,
   width = 72,
   height = 24,
 }: {
   changePercent: number;
+  points?: number[];
   width?: number;
   height?: number;
 }) {
-  const isPositive = changePercent >= 0;
+  const hasRealPoints = Array.isArray(points) && points.length >= 2;
+  const isPositive = hasRealPoints
+    ? (points[points.length - 1] ?? 0) >= (points[0] ?? 0)
+    : changePercent >= 0;
   const stroke = isPositive ? "#2f765d" : "#a85240";
   const fill = isPositive ? "rgba(47,118,93,0.12)" : "rgba(168,82,64,0.12)";
+
+  if (hasRealPoints) {
+    const minVal = Math.min(...points);
+    const maxVal = Math.max(...points);
+    const span = Math.max(0.0001, maxVal - minVal);
+    const padX = 2;
+    const padY = 3;
+    const innerW = width - padX * 2;
+    const innerH = height - padY * 2;
+    const coords = points.map((value, idx) => {
+      const x = padX + (idx / (points.length - 1)) * innerW;
+      const y = padY + innerH - ((value - minVal) / span) * innerH;
+      return [x, y] as const;
+    });
+    const lineD = coords
+      .map(([x, y], idx) => `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`)
+      .join(" ");
+    const firstX = coords[0]?.[0] ?? padX;
+    const last = coords[coords.length - 1] ?? [width - padX, height / 2];
+    const areaD = `${lineD} L ${last[0].toFixed(1)} ${height - 1} L ${firstX.toFixed(1)} ${height - 1} Z`;
+
+    return (
+      <svg
+        aria-label={`${points.length}-day price trend`}
+        className="move-sparkline"
+        height={height}
+        role="img"
+        viewBox={`0 0 ${width} ${height}`}
+        width={width}
+      >
+        <path d={areaD} fill={fill} />
+        <path
+          d={lineD}
+          fill="none"
+          stroke={stroke}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.65"
+        />
+        <circle cx={last[0]} cy={last[1]} fill={stroke} r="2.2" />
+      </svg>
+    );
+  }
+
   const clamped = Math.max(-10, Math.min(10, changePercent));
   const midY = height / 2;
   const deltaY = (clamped / 10) * (height * 0.38);
@@ -1231,15 +1280,34 @@ function Overview({
                 <div className="search-field">
                   <Icon name="search" size={15} />
                   <label className="sr-only" htmlFor="ticker-search">
-                    Search tickers or companies
+                    Search or look up any U.S. ticker
                   </label>
                   <input
                     id="ticker-search"
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Search ticker, company, or sector…"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        const candidate = searchQuery.trim().toUpperCase();
+                        if (/^[A-Z.]{1,10}$/.test(candidate)) {
+                          onOpenTicker(candidate);
+                        }
+                      }
+                    }}
+                    placeholder="Search or look up any ticker (e.g. PLTR)…"
                     type="search"
                     value={searchQuery}
                   />
+                  {/^[A-Za-z.]{1,10}$/.test(searchQuery.trim()) && (
+                    <button
+                      className="lookup-ticker-btn"
+                      onClick={() =>
+                        onOpenTicker(searchQuery.trim().toUpperCase())
+                      }
+                      type="button"
+                    >
+                      Look up {searchQuery.trim().toUpperCase()}
+                    </button>
+                  )}
                 </div>
                 <div className="view-toggle" role="group" aria-label="View mode">
                   <button
@@ -1383,17 +1451,30 @@ function Overview({
                   ) : (
                     <div className="empty-filter-state">
                       <p>No picks match your current search or filter.</p>
-                      <button
-                        className="button-secondary"
-                        onClick={() => {
-                          setSearchQuery("");
-                          setDirectionFilter("all");
-                          setSectorFilter("all");
-                        }}
-                        type="button"
-                      >
-                        Reset filters
-                      </button>
+                      <div className="empty-filter-actions">
+                        {/^[A-Za-z.]{1,10}$/.test(searchQuery.trim()) && (
+                          <button
+                            className="button-primary"
+                            onClick={() =>
+                              onOpenTicker(searchQuery.trim().toUpperCase())
+                            }
+                            type="button"
+                          >
+                            Research {searchQuery.trim().toUpperCase()} live
+                          </button>
+                        )}
+                        <button
+                          className="button-secondary"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setDirectionFilter("all");
+                            setSectorFilter("all");
+                          }}
+                          type="button"
+                        >
+                          Reset filters
+                        </button>
+                      </div>
                     </div>
                   )}
                 </>
@@ -1699,7 +1780,10 @@ function StockPickCard({
           <span>Quote {formatEtDateTime(pick.priceAsOf)}</span>
         </div>
         <div className="stock-header-right">
-          <MoveSparkline changePercent={pick.changePercent} />
+          <MoveSparkline
+            changePercent={pick.changePercent}
+            points={pick.sparkline}
+          />
           <div className="stock-price">
             <strong>{formatPrice(pick.price)}</strong>
             <span
@@ -1846,14 +1930,18 @@ function TickerDetailDrawer({
 }) {
   const companyName = getCompanyName(ticker);
   const sector = pick?.sector ?? candidate?.sector ?? getCompanySector(ticker);
-  const price = pick?.price ?? candidate?.price;
-  const changePercent = pick?.changePercent ?? candidate?.changePercent;
-  const relative = pick?.relativeChangePercent ?? candidate?.relativeChangePercent;
-  const score = pick?.score ?? candidate?.score;
-
   const [metrics, setMetrics] = useState<StockResearchMetrics | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
   const [metricsError, setMetricsError] = useState("");
+  const price = pick?.price ?? candidate?.price ?? metrics?.price ?? undefined;
+  const changePercent =
+    pick?.changePercent ??
+    candidate?.changePercent ??
+    metrics?.changePercent ??
+    undefined;
+  const relative =
+    pick?.relativeChangePercent ?? candidate?.relativeChangePercent;
+  const score = pick?.score ?? candidate?.score;
 
   useEffect(() => {
     let active = true;
@@ -1988,6 +2076,11 @@ function TickerDetailDrawer({
               <MoveSparkline
                 changePercent={changePercent}
                 height={36}
+                points={
+                  metrics?.sparkline && metrics.sparkline.length >= 2
+                    ? metrics.sparkline
+                    : pick?.sparkline
+                }
                 width={108}
               />
             </div>
@@ -2500,6 +2593,15 @@ function HistoryPage({
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedMonth, setSelectedMonth] = useState("");
   const [dayBriefing, setDayBriefing] = useState<DailyBriefing | null>(null);
+  const [dayRuns, setDayRuns] = useState<
+    Array<{
+      slot: "morning" | "midday" | "evening";
+      generatedAt: string;
+      dataAsOf: string;
+      briefing: DailyBriefing;
+    }>
+  >([]);
+  const [selectedSlot, setSelectedSlot] = useState<string>("latest");
   const [monthlySummary, setMonthlySummary] = useState<MonthlyTickerSummary[]>(
     [],
   );
@@ -2550,9 +2652,19 @@ function HistoryPage({
           `/api/briefings/history?date=${encodeURIComponent(selectedDate)}`,
         );
         if (!res.ok) throw new Error("Could not load that day's briefing.");
-        const data = (await res.json()) as { briefing: DailyBriefing | null };
+        const data = (await res.json()) as {
+          briefing: DailyBriefing | null;
+          runs?: Array<{
+            slot: "morning" | "midday" | "evening";
+            generatedAt: string;
+            dataAsOf: string;
+            briefing: DailyBriefing;
+          }>;
+        };
         if (active) {
           setDayBriefing(data.briefing);
+          setDayRuns(data.runs ?? []);
+          setSelectedSlot("latest");
           setError("");
         }
       } catch (err) {
@@ -2608,13 +2720,19 @@ function HistoryPage({
     };
   }, [view, selectedMonth]);
 
-  const spyChange = dayBriefing?.benchmarks.find(
+  const activeDayBriefing =
+    selectedSlot === "latest"
+      ? dayBriefing
+      : dayRuns.find((run) => run.slot === selectedSlot)?.briefing ??
+        dayBriefing;
+
+  const spyChange = activeDayBriefing?.benchmarks.find(
     (item) => item.symbol === "SPY",
   )?.changePercent;
   const normalizedDayPicks = useMemo(() => {
-    if (!dayBriefing) return [];
-    return normalizeBriefingPicks(dayBriefing.picks, spyChange);
-  }, [dayBriefing, spyChange]);
+    if (!activeDayBriefing) return [];
+    return normalizeBriefingPicks(activeDayBriefing.picks, spyChange);
+  }, [activeDayBriefing, spyChange]);
 
   const topFeatured = monthlySummary[0];
   const avgPicksPerDay =
@@ -2691,8 +2809,27 @@ function HistoryPage({
 
           {loading ? (
             <div className="history-empty">Loading briefing…</div>
-          ) : dayBriefing ? (
+          ) : activeDayBriefing ? (
             <>
+              {dayRuns.length > 1 && (
+                <div className="history-picker-bar">
+                  <span className="jump-rail-label">Run:</span>
+                  <div className="history-date-chips">
+                    {dayRuns.map((run) => (
+                      <button
+                        className={`filter-pill ${selectedSlot === run.slot ? "active" : ""}`}
+                        key={run.slot}
+                        onClick={() => setSelectedSlot(run.slot)}
+                        type="button"
+                      >
+                        {run.slot.charAt(0).toUpperCase() + run.slot.slice(1)} (
+                        {formatEtDateTime(run.generatedAt)})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="market-strip history-pulse">
                 <div className="market-strip-title">
                   <span className="market-icon" aria-hidden="true">
@@ -2700,17 +2837,17 @@ function HistoryPage({
                   </span>
                   <div>
                     <h2 className="market-strip-heading">
-                      {formatShortIsoDate(dayBriefing.date)}
+                      {formatShortIsoDate(activeDayBriefing.date)}
                     </h2>
                     <span>
                       {normalizedDayPicks.length} ideas · Data as of{" "}
-                      {formatEtDateTime(dayBriefing.dataAsOf)}
+                      {formatEtDateTime(activeDayBriefing.dataAsOf)}
                     </span>
                   </div>
                 </div>
                 <div className="market-values">
                   {["SPY", "QQQ", "DIA", "IWM"].map((symbol) => {
-                    const bm = dayBriefing.benchmarks.find(
+                    const bm = activeDayBriefing.benchmarks.find(
                       (item) => item.symbol === symbol,
                     );
                     return (

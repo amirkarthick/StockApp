@@ -110,7 +110,11 @@ export async function getActiveSubscribers(): Promise<
   return (await getAdapter()).getActiveSubscribers();
 }
 
-export type { AdminSubscriberRow } from "./db-sqlite.js";
+export type { AdminSubscriberRow, BriefingRun, BriefingRunSlot } from "./db-sqlite.js";
+
+export async function getBriefingRunsByDate(date: string) {
+  return (await getAdapter()).getBriefingRunsByDate(date);
+}
 
 export async function listAllSubscribers() {
   return (await getAdapter()).listAllSubscribers();

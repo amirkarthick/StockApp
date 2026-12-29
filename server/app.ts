@@ -13,6 +13,7 @@ import {
   finishDelivery,
   getBriefingByDate,
   getBriefingId,
+  getBriefingRunsByDate,
   getBriefingsByMonth,
   getLatestBriefing,
   getRecentBriefings,
@@ -223,12 +224,13 @@ app.get("/api/briefings/history", async (request, response) => {
       response.status(400).json({ error: "Invalid date format. Use YYYY-MM-DD." });
       return;
     }
-    const [briefing, dates] = await Promise.all([
+    const [briefing, runs, dates] = await Promise.all([
       getBriefingByDate(dateParam),
+      getBriefingRunsByDate(dateParam),
       listBriefingDates(180),
     ]);
     const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
-    response.json({ date: dateParam, briefing, dates, months });
+    response.json({ date: dateParam, briefing, runs, dates, months });
     return;
   }
 
