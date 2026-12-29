@@ -626,7 +626,7 @@ function App() {
           <span>marketbrief</span>
         </a>
 
-        <div className="workspace-label">WORKSPACE</div>
+        <div className="workspace-label">BRIEFING</div>
         <nav className="main-nav" aria-label="Main navigation">
           {navItems.map((item) => (
             <a
@@ -686,7 +686,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div className="breadcrumb">
-            <span>Workspace</span>
+            <span>Marketbrief</span>
             <span className="breadcrumb-divider">/</span>
             <strong>
               {page === "overview"
