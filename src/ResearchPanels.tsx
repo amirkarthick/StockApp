@@ -24,9 +24,17 @@ export function ResearchMetricsPanel({
 }) {
   if (loading) {
     return (
-      <section className="drawer-section">
+      <section className="drawer-section" aria-busy="true" aria-label="Loading fundamentals">
         <h3>Fundamentals &amp; price context</h3>
-        <p className="drawer-muted">Loading live valuation &amp; earnings data…</p>
+        <div className="skeleton skeleton-bar" />
+        <div className="skeleton-grid">
+          <div className="skeleton skeleton-tile" />
+          <div className="skeleton skeleton-tile" />
+          <div className="skeleton skeleton-tile" />
+          <div className="skeleton skeleton-tile" />
+          <div className="skeleton skeleton-tile" />
+          <div className="skeleton skeleton-tile" />
+        </div>
       </section>
     );
   }

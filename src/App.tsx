@@ -248,6 +248,19 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
           <path d="M18 6 6 18M6 6l12 12" />
         </svg>
       );
+    case "sun":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+      );
+    case "moon":
+      return (
+        <svg {...common}>
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+        </svg>
+      );
     case "external":
       return (
         <svg {...common}>
@@ -340,7 +353,24 @@ function App() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [compareTickers, setCompareTickers] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const attr = document.documentElement.getAttribute("data-theme");
+    return attr === "dark" ? "dark" : "light";
+  });
   const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem("marketbrief.theme", theme);
+    } catch {
+      // Ignore storage errors
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute("content", theme === "dark" ? "#0f1512" : "#f6f7f5");
+    }
+  }, [theme]);
 
   // Sync URL navigation (Back/Forward)
   useEffect(() => {
@@ -677,6 +707,25 @@ function App() {
               />
               {statusText}
             </span>
+            <button
+              aria-label={
+                theme === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode"
+              }
+              className="theme-toggle-btn"
+              onClick={() =>
+                setTheme((current) => (current === "dark" ? "light" : "dark"))
+              }
+              title={
+                theme === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode"
+              }
+              type="button"
+            >
+              <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
+            </button>
             <div className="profile-menu-wrap" ref={profileRef}>
               <button
                 aria-expanded={profileMenuOpen}
@@ -1627,7 +1676,10 @@ function StockPickCard({
   const sector = pick.sector ?? getCompanySector(pick.ticker);
 
   return (
-    <article className="stock-pick-card" id={`pick-${pick.ticker}`}>
+    <article
+      className={`stock-pick-card ${pick.relativeChangePercent >= 0 ? "pick-outperform" : "pick-underperform"}`}
+      id={`pick-${pick.ticker}`}
+    >
       <div className="stock-pick-header">
         <div className="stock-rank">#{pick.rank}</div>
         <div className="stock-identity">
