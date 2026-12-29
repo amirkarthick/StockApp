@@ -25,6 +25,7 @@ import {
 } from "./ResearchPanels";
 import { AdminPage } from "./AdminPage";
 import { AskPanel } from "./AskPanel";
+import { ChatWidget } from "./ChatWidget";
 import { downloadCsv } from "./exportCsv";
 import { HistoryPage } from "./HistoryPage";
 import { Icon, MoveSparkline } from "./icons";
@@ -680,6 +681,11 @@ function App() {
           ticker={selectedTicker}
         />
       )}
+
+      <ChatWidget
+        activeTicker={selectedTicker}
+        topTickers={normalizedPicks.slice(0, 3).map((pick) => pick.ticker)}
+      />
     </div>
   );
 }
