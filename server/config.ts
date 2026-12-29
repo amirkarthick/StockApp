@@ -76,7 +76,7 @@ export const config = {
   ),
   finnhubApiKey: process.env.FINNHUB_API_KEY?.trim() ?? "",
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? "",
-  geminiModel: getString(process.env.GEMINI_MODEL, "gemini-2.5-flash"),
+  geminiModel: getString(process.env.GEMINI_MODEL, "gemini-3.5-flash-lite"),
   brevoApiKey: process.env.BREVO_API_KEY?.trim() ?? "",
   brevoFromEmail: process.env.BREVO_FROM_EMAIL?.trim() ?? "",
   brevoFromName: getString(process.env.BREVO_FROM_NAME, "Marketbrief"),
