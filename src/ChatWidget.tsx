@@ -43,12 +43,14 @@ export function ChatWidget({
     ? [
         `Why did ${activeTicker} rank in the briefing?`,
         `What are the biggest risks for ${activeTicker}?`,
-        `Explain ${activeTicker}'s valuation and earnings`,
+        `Explain ${activeTicker}'s valuation, margins & debt`,
+        `How often has ${activeTicker} appeared in history?`,
       ]
     : [
         `Why did ${first} rank #1 today?`,
-        `Compare ${first} vs ${second} today`,
-        `Which top picks carry the biggest risks?`,
+        `Compare ${first} vs ${second} on valuation & risk`,
+        `Which stocks stayed in the Top 10 most often?`,
+        `What changed across today's briefing runs?`,
       ];
 
   async function sendQuestion(raw: string) {
