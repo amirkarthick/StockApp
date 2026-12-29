@@ -4,6 +4,18 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/cron/daily",
+      "destination": "/api/cron/daily"
+    },
+    {
+      "source": "/api/admin/run",
+      "destination": "/api/admin/run"
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/[...path]"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
