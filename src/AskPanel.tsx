@@ -71,8 +71,8 @@ export function AskPanel({ ticker }: { ticker: string }) {
         <span className="ask-badge">Grounded</span>
       </div>
       <p className="drawer-muted">
-        Uses only today&apos;s Marketbrief data &amp; Finnhub metrics — not
-        financial advice.
+        Uses Marketbrief history &amp; live Finnhub data — not financial
+        advice.
       </p>
 
       <div className="ask-prompts">

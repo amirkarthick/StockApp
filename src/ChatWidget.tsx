@@ -136,7 +136,7 @@ export function ChatWidget({
                   <i />
                   {activeTicker
                     ? `Online · Focused on ${activeTicker}`
-                    : "Online · Grounded in today's data"}
+                    : "Online · Briefings, history & live data"}
                 </span>
               </div>
             </div>
@@ -206,9 +206,8 @@ export function ChatWidget({
                 </div>
                 <h3>Ask Marketbrief</h3>
                 <p>
-                  I answer questions strictly from today&apos;s Marketbrief
-                  picks, headlines, and Finnhub fundamentals — not financial
-                  advice.
+                  Ask about today&apos;s picks, fundamentals, intraday shifts,
+                  or up to 1 year of Marketbrief history — not financial advice.
                 </p>
                 <div className="chat-starters">
                   {starterPrompts.map((prompt) => (
