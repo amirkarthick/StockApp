@@ -4900,3 +4900,37 @@ h1 {
 :root[data-theme="dark"] .watchlist-foot {
   color: #96a69d;
 }
+
+/* ── Fix Grid Track Overflow (Prevent Sidebar Overlap) ────── */
+.ideas-column,
+.right-column,
+.ranked-picks,
+.stock-pick-card,
+.controls-bar,
+.filter-row,
+.jump-rail,
+.jump-rail-items,
+.universe-table-wrap {
+  min-width: 0;
+}
+
+.ideas-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 310px);
+}
+
+.right-column {
+  position: sticky;
+  top: 22px;
+  z-index: 2;
+}
+
+@media (max-width: 1120px) {
+  .ideas-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .right-column,
+  .sticky-sidebar {
+    position: static;
+  }
+}
