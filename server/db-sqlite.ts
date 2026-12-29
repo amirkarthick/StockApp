@@ -177,6 +177,19 @@ export async function getBriefingsByMonth(
   return rows.map((row) => JSON.parse(row.payload_json) as DailyBriefing);
 }
 
+export async function getBriefingsSince(
+  sinceDate: string,
+  limit = 366,
+): Promise<DailyBriefing[]> {
+  const safeLimit = Math.max(1, Math.min(400, Math.floor(limit)));
+  const rows = database
+    .prepare(
+      "SELECT payload_json FROM briefings WHERE date >= ? ORDER BY date ASC LIMIT ?",
+    )
+    .all(sinceDate, safeLimit) as Array<{ payload_json: string }>;
+  return rows.map((row) => JSON.parse(row.payload_json) as DailyBriefing);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   const row = database
     .prepare("SELECT id FROM briefings WHERE date = ?")

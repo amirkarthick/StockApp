@@ -15,6 +15,7 @@ import {
   getBriefingId,
   getBriefingRunsByDate,
   getBriefingsByMonth,
+  getBriefingsSince,
   getLatestBriefing,
   getRecentBriefings,
   listAllSubscribers,
@@ -188,6 +189,105 @@ app.get("/api/status", async (_request, response) => {
   });
 });
 
+const ONE_YEAR_ROLLUP_TTL_MS = 15 * 60 * 1000;
+let oneYearRollupCache: {
+  expiresAt: number;
+  data: {
+    sinceDate: string;
+    totalSavedDays: number;
+    tickers: Array<{
+      ticker: string;
+      daysFeatured: number;
+      avgScore: number;
+      peakScore: number;
+      bestRank: number;
+      firstDate: string;
+      firstPrice: number;
+      latestDate: string;
+      latestPrice: number;
+      changeSinceFirstPercent: number;
+    }>;
+  };
+} | null = null;
+
+async function getOneYearRollup() {
+  if (oneYearRollupCache && oneYearRollupCache.expiresAt > Date.now()) {
+    return oneYearRollupCache.data;
+  }
+  const sinceDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  const yearBriefings = await getBriefingsSince(sinceDate, 366);
+  const stats = new Map<
+    string,
+    {
+      ticker: string;
+      daysFeatured: number;
+      totalScore: number;
+      peakScore: number;
+      bestRank: number;
+      firstDate: string;
+      firstPrice: number;
+      latestDate: string;
+      latestPrice: number;
+    }
+  >();
+  for (const briefing of yearBriefings) {
+    for (const pick of briefing.picks) {
+      const existing = stats.get(pick.ticker);
+      if (!existing) {
+        stats.set(pick.ticker, {
+          ticker: pick.ticker,
+          daysFeatured: 1,
+          totalScore: pick.score,
+          peakScore: pick.score,
+          bestRank: pick.rank,
+          firstDate: briefing.date,
+          firstPrice: pick.price,
+          latestDate: briefing.date,
+          latestPrice: pick.price,
+        });
+      } else {
+        existing.daysFeatured += 1;
+        existing.totalScore += pick.score;
+        existing.peakScore = Math.max(existing.peakScore, pick.score);
+        existing.bestRank = Math.min(existing.bestRank, pick.rank);
+        existing.latestDate = briefing.date;
+        existing.latestPrice = pick.price;
+      }
+    }
+  }
+  const data = {
+    sinceDate,
+    totalSavedDays: yearBriefings.length,
+    tickers: [...stats.values()]
+      .map((item) => ({
+        ticker: item.ticker,
+        daysFeatured: item.daysFeatured,
+        avgScore: Math.round(item.totalScore / item.daysFeatured),
+        peakScore: item.peakScore,
+        bestRank: item.bestRank,
+        firstDate: item.firstDate,
+        firstPrice: Number(item.firstPrice.toFixed(2)),
+        latestDate: item.latestDate,
+        latestPrice: Number(item.latestPrice.toFixed(2)),
+        changeSinceFirstPercent:
+          item.firstPrice > 0
+            ? Number(
+                (((item.latestPrice - item.firstPrice) / item.firstPrice) * 100).toFixed(2),
+              )
+            : 0,
+      }))
+      .sort((a, b) => b.daysFeatured - a.daysFeatured || b.avgScore - a.avgScore)
+      .slice(0, 60),
+  };
+  oneYearRollupCache = {
+    expiresAt: Date.now() + ONE_YEAR_ROLLUP_TTL_MS,
+    data,
+  };
+  return data;
+}
+
 app.post("/api/ask", askLimiter, async (request: Request, response: Response) => {
   if (!isAiConfigured) {
     response.status(503).json({
@@ -213,9 +313,10 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
   }
 
   try {
-    const [latest, recentBriefings] = await Promise.all([
+    const [latest, recentBriefings, oneYearRollup] = await Promise.all([
       getLatestBriefing(),
       getRecentBriefings(7),
+      getOneYearRollup().catch(() => null),
     ]);
 
     const todayRuns = latest
@@ -301,6 +402,7 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
           changePercent: Number(p.changePercent.toFixed(2)),
         })),
       })),
+      oneYearRollup,
       focusedTicker: ticker,
       liveFundamentals: fundamentalsByTicker,
     };

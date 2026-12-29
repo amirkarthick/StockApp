@@ -48,6 +48,13 @@ export async function getBriefingsByMonth(
   return (await getAdapter()).getBriefingsByMonth(month);
 }
 
+export async function getBriefingsSince(
+  sinceDate: string,
+  limit = 366,
+): Promise<DailyBriefing[]> {
+  return (await getAdapter()).getBriefingsSince(sinceDate, limit);
+}
+
 export async function getBriefingId(date: string): Promise<number | undefined> {
   return (await getAdapter()).getBriefingId(date);
 }
