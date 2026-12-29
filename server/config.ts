@@ -75,6 +75,8 @@ export const config = {
     process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",
   ),
   finnhubApiKey: process.env.FINNHUB_API_KEY?.trim() ?? "",
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim() ?? "",
+  geminiModel: getString(process.env.GEMINI_MODEL, "gemini-2.5-flash"),
   brevoApiKey: process.env.BREVO_API_KEY?.trim() ?? "",
   brevoFromEmail: process.env.BREVO_FROM_EMAIL?.trim() ?? "",
   brevoFromName: getString(process.env.BREVO_FROM_NAME, "Marketbrief"),
@@ -106,6 +108,7 @@ export const config = {
 };
 
 export const isMarketConfigured = config.finnhubApiKey.length > 0;
+export const isAiConfigured = config.geminiApiKey.length > 0;
 export const isBrevoConfigured =
   config.brevoApiKey.length > 0 && config.brevoFromEmail.length > 0;
 export const isResendConfigured =

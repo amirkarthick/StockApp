@@ -24,6 +24,7 @@ import {
   ResearchMetricsPanel,
 } from "./ResearchPanels";
 import { AdminPage } from "./AdminPage";
+import { AskPanel } from "./AskPanel";
 import { downloadCsv } from "./exportCsv";
 import { HistoryPage } from "./HistoryPage";
 import { Icon, MoveSparkline } from "./icons";
@@ -1708,6 +1709,8 @@ function TickerDetailDrawer({
             loading={metricsLoading}
             metrics={metrics}
           />
+
+          <AskPanel ticker={ticker} />
 
           <DecisionToolsPanel
             currentPrice={price}

@@ -5170,3 +5170,151 @@ h1 {
   background: #301f1b;
   color: #e89280;
 }
+
+/* ── Grounded Ask Marketbrief Q&A Panel ───────────────────── */
+.ask-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e9f4ed;
+  color: #256447;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+:root[data-theme="dark"] .ask-badge {
+  background: #1a3025;
+  color: #79caa3;
+}
+
+.ask-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ask-prompt-chip {
+  padding: 5px 9px;
+  border: 1px solid #e2e8e2;
+  border-radius: 999px;
+  background: #fbfcfa;
+  color: #3f584a;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.ask-prompt-chip:hover:not(:disabled) {
+  border-color: #9ec5b0;
+  background: #f0f6f2;
+}
+
+.ask-prompt-chip:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+:root[data-theme="dark"] .ask-prompt-chip {
+  background: #1a241f;
+  border-color: #2b3c33;
+  color: #b7cfc2;
+}
+
+:root[data-theme="dark"] .ask-prompt-chip:hover:not(:disabled) {
+  border-color: #4f9d78;
+  background: #203128;
+}
+
+.ask-thread {
+  display: grid;
+  gap: 8px;
+}
+
+.ask-item {
+  display: grid;
+  gap: 5px;
+  padding: 10px 11px;
+  border: 1px solid #e6ece6;
+  border-radius: 8px;
+  background: #f8faf8;
+}
+
+:root[data-theme="dark"] .ask-item {
+  background: #18221d;
+  border-color: #26352d;
+}
+
+.ask-q {
+  font-size: 11px;
+  font-weight: 700;
+  color: #24392e;
+}
+
+:root[data-theme="dark"] .ask-q {
+  color: #e4ede8;
+}
+
+.ask-a {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #46594e;
+  white-space: pre-line;
+}
+
+:root[data-theme="dark"] .ask-a {
+  color: #c2d1c8;
+}
+
+.ask-form {
+  display: flex;
+  gap: 6px;
+}
+
+.ask-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #e3e8e2;
+  border-radius: 6px;
+  background: #fff;
+  color: #23362c;
+  font-size: 12px;
+}
+
+:root[data-theme="dark"] .ask-form input {
+  background: #131b17;
+  border-color: #2a3931;
+  color: #e6ece8;
+}
+
+.ask-form button {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 6px;
+  background: #2f765d;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ask-form button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ask-error {
+  margin-top: 0 !important;
+}
+
+@media (max-width: 640px) {
+  .ask-form input {
+    font-size: 16px;
+  }
+}

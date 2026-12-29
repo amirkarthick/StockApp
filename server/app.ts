@@ -25,6 +25,7 @@ import {
 import { getCompanySector } from "./company-names.js";
 import {
   config,
+  isAiConfigured,
   isEmailConfigured,
   isMarketConfigured,
 } from "./config.js";
@@ -54,6 +55,14 @@ const adminLoginLimiter = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many login attempts. Try again later." },
+});
+
+const askLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 15,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Question limit reached (15/hour). Try again later." },
 });
 
 const ADMIN_COOKIE_NAME = "marketbrief_admin";
@@ -170,12 +179,162 @@ app.get("/api/status", async (_request, response) => {
   response.json({
     marketProviderConfigured: isMarketConfigured,
     emailProviderConfigured: isEmailConfigured,
+    aiConfigured: isAiConfigured,
     schedule: scheduleLabel,
     scheduleTimeZone: config.scheduleTimeZone,
     universeCount: config.stockUniverse.length,
     lastGeneratedAt: latest?.generatedAt ?? null,
     dataAsOf: latest?.dataAsOf ?? null,
   });
+});
+
+app.post("/api/ask", askLimiter, async (request: Request, response: Response) => {
+  if (!isAiConfigured) {
+    response.status(503).json({
+      error:
+        "Ask Marketbrief is not configured yet. Add GEMINI_API_KEY to your server environment variables.",
+    });
+    return;
+  }
+
+  const question =
+    typeof request.body?.question === "string"
+      ? request.body.question.trim().slice(0, 400)
+      : "";
+  const rawTicker =
+    typeof request.body?.ticker === "string"
+      ? request.body.ticker.trim().toUpperCase()
+      : "";
+  const ticker = /^[A-Z.]{1,10}$/.test(rawTicker) ? rawTicker : null;
+
+  if (question.length < 2) {
+    response.status(400).json({ error: "Enter a short question." });
+    return;
+  }
+
+  try {
+    const latest = await getLatestBriefing();
+    let metrics = null;
+    if (ticker && isMarketConfigured) {
+      try {
+        metrics = await getStockResearchMetrics(ticker);
+      } catch {
+        metrics = null;
+      }
+    }
+
+    const pick =
+      ticker && latest
+        ? latest.picks.find((item) => item.ticker === ticker) ?? null
+        : null;
+
+    const contextPayload = {
+      briefingDate: latest?.date ?? null,
+      dataAsOf: latest?.dataAsOf ?? null,
+      benchmarks: latest?.benchmarks ?? [],
+      topPicksSummary:
+        latest?.picks.map((item) => ({
+          rank: item.rank,
+          ticker: item.ticker,
+          score: item.score,
+          price: item.price,
+          changePercent: Number(item.changePercent.toFixed(2)),
+          relativeChangePercent: Number(item.relativeChangePercent.toFixed(2)),
+          newsTone: item.newsTone,
+        })) ?? [],
+      focusedTicker: ticker,
+      focusedPick: pick
+        ? {
+            rank: pick.rank,
+            ticker: pick.ticker,
+            sector: pick.sector,
+            price: pick.price,
+            changePercent: Number(pick.changePercent.toFixed(2)),
+            relativeChangePercent: Number(pick.relativeChangePercent.toFixed(2)),
+            score: pick.score,
+            scoreBreakdown: pick.scoreBreakdown,
+            reasons: pick.reasons,
+            risks: pick.risks,
+            headlines: pick.articles.map((a) => ({
+              headline: a.headline,
+              source: a.source,
+              publishedAt: a.publishedAt,
+            })),
+          }
+        : null,
+      focusedFundamentals: metrics,
+    };
+
+    const systemInstruction = [
+      "You are Marketbrief's grounded research assistant.",
+      "Answer strictly using ONLY the JSON data provided below from Marketbrief's latest briefing and Finnhub fundamentals.",
+      "If a fact, price, date, or metric is missing or null in the data, explicitly say it is not available in the current data rather than guessing.",
+      "Explain concepts clearly and concisely (max 4 short bullet points or 1 short paragraph) for an independent retail researcher.",
+      "NEVER give buy, sell, or hold instructions, price targets, or guarantees of returns. Always keep the tone calm, balanced, and informational.",
+    ].join(" ");
+
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+    const aiResponse = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `MARKETBRIEF_DATA:\n${JSON.stringify(contextPayload)}\n\nUSER_QUESTION:\n${question}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 450,
+        },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+
+    if (!aiResponse.ok) {
+      let detail = `HTTP ${aiResponse.status}`;
+      try {
+        const errData = (await aiResponse.json()) as {
+          error?: { message?: string };
+        };
+        if (errData?.error?.message) detail = errData.error.message;
+      } catch {
+        // Keep status fallback
+      }
+      response.status(502).json({ error: `AI request failed: ${detail}` });
+      return;
+    }
+
+    const aiJson = (await aiResponse.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const answer =
+      aiJson.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text ?? "")
+        .join("")
+        .trim() ?? "";
+
+    if (!answer) {
+      response
+        .status(502)
+        .json({ error: "No answer returned. Please try rephrasing." });
+      return;
+    }
+
+    response.json({ answer });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Could not answer question.";
+    response.status(502).json({ error: message });
+  }
 });
 
 app.get("/api/briefings/latest", async (_request, response) => {
