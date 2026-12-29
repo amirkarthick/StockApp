@@ -293,17 +293,17 @@ export function AdminPage() {
         <div className="admin-login-card">
           {!configured ? (
             <p className="form-notice error" role="status">
-              Admin access is not configured. Set <code>ADMIN_PASSWORD</code> or{" "}
-              <code>ADMIN_API_KEY</code> in your server environment variables.
+              Admin access is not configured. Set <code>ADMIN_PASSWORD</code> in
+              your server environment variables.
             </p>
           ) : (
             <form className="admin-login-form" onSubmit={handleLogin}>
-              <label htmlFor="admin-password">Admin password / API key</label>
+              <label htmlFor="admin-password">Admin password</label>
               <input
                 autoComplete="current-password"
                 id="admin-password"
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your ADMIN_API_KEY or ADMIN_PASSWORD"
+                placeholder="Enter admin password"
                 required
                 type="password"
                 value={password}
@@ -321,9 +321,7 @@ export function AdminPage() {
                 </p>
               )}
               <span className="admin-login-hint">
-                Uses your server&apos;s <code>ADMIN_PASSWORD</code> (or{" "}
-                <code>ADMIN_API_KEY</code> if not set). Session stays active for
-                24 hours via an HTTP-only cookie.
+                Session stays active for 24 hours via an HTTP-only cookie.
               </span>
             </form>
           )}

@@ -60,7 +60,7 @@ const ADMIN_COOKIE_NAME = "marketbrief_admin";
 const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 function getAdminSecret(): string {
-  return config.adminPassword || config.adminApiKey;
+  return config.adminPassword;
 }
 
 function signAdminSession(secret: string): string {
@@ -546,7 +546,7 @@ app.post(
         ? request.body.password.trim()
         : "";
     if (!password || !safeEqual(password, secret)) {
-      response.status(401).json({ error: "Invalid admin key or password." });
+      response.status(401).json({ error: "Invalid password." });
       return;
     }
     setAdminCookie(response, signAdminSession(secret));
