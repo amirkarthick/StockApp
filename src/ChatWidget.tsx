@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ChatMessageContent } from "./ChatMessageContent";
 
 type ChatMessage = {
   id: string;
@@ -229,7 +230,11 @@ export function ChatWidget({
                     className={`chat-bubble ${msg.role === "user" ? "chat-bubble-user" : msg.isError ? "chat-bubble-error" : "chat-bubble-ai"}`}
                     key={msg.id}
                   >
-                    {msg.text}
+                    {msg.role === "assistant" && !msg.isError ? (
+                      <ChatMessageContent text={msg.text} />
+                    ) : (
+                      msg.text
+                    )}
                   </div>
                 ))}
                 {loading && (

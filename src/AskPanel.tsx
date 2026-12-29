@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ChatMessageContent } from "./ChatMessageContent";
 
 type QaMessage = {
   id: string;
@@ -93,7 +94,9 @@ export function AskPanel({ ticker }: { ticker: string }) {
           {messages.map((item) => (
             <div className="ask-item" key={item.id}>
               <div className="ask-q">{item.question}</div>
-              <div className="ask-a">{item.answer}</div>
+              <div className="ask-a">
+                <ChatMessageContent text={item.answer} />
+              </div>
             </div>
           ))}
         </div>
