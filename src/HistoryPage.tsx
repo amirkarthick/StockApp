@@ -920,7 +920,7 @@ export function HistoryPage({
                     </button>
                   </div>
                 </div>
-                <div className="universe-table-wrap history-table-inner">
+                <div className="universe-table-wrap history-table-inner monthly-desktop-table">
                   <table className="universe-table">
                     <thead>
                       <tr>
@@ -991,6 +991,80 @@ export function HistoryPage({
                       ))}
                     </tbody>
                   </table>
+                </div>
+
+                <div className="monthly-mobile-list" aria-label="Most featured stocks">
+                  {monthlySummary.map((item) => {
+                    const pct =
+                      monthlyDays.length > 0
+                        ? Math.round(
+                            (item.daysFeatured / monthlyDays.length) * 100,
+                          )
+                        : 0;
+                    return (
+                      <button
+                        className="monthly-mobile-card"
+                        key={`m-${item.ticker}`}
+                        onClick={() => onOpenTicker(item.ticker)}
+                        type="button"
+                      >
+                        <div className="monthly-m-top">
+                          <div className="monthly-m-id">
+                            <strong>{item.ticker}</strong>
+                            <span className="sector-tag">{item.sector}</span>
+                            <span className="monthly-m-name">
+                              {getCompanyName(item.ticker) ?? item.ticker}
+                            </span>
+                          </div>
+                          {item.daysFeatured > 1 ? (
+                            <span
+                              className={`monthly-m-pct ${item.priceChangePercent >= 0 ? "value-up" : "value-down"}`}
+                            >
+                              {formatPercent(item.priceChangePercent)}
+                            </span>
+                          ) : (
+                            <span className="monthly-m-first">1st day</span>
+                          )}
+                        </div>
+
+                        <div className="monthly-m-freq">
+                          <span>
+                            Featured{" "}
+                            <strong>
+                              {item.daysFeatured}/{monthlyDays.length} days
+                            </strong>
+                          </span>
+                          <div className="freq-track">
+                            <span style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+
+                        <div className="monthly-m-stats">
+                          <div>
+                            <span>Avg</span>
+                            <strong>{item.avgScore}/100</strong>
+                          </div>
+                          <div>
+                            <span>Peak</span>
+                            <strong>{item.peakScore}/100</strong>
+                          </div>
+                          <div>
+                            <span>Best</span>
+                            <strong>#{item.bestRank}</strong>
+                          </div>
+                        </div>
+
+                        <div className="monthly-m-price">
+                          <span>Price</span>
+                          <strong>
+                            {item.daysFeatured > 1
+                              ? `${formatPrice(item.firstPrice)} → ${formatPrice(item.latestPrice)}`
+                              : formatPrice(item.latestPrice)}
+                          </strong>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
