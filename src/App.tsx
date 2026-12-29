@@ -676,7 +676,7 @@ function App() {
               <span>
                 {watchlist.length > 0
                   ? `${watchlist.length} watched · Top 10`
-                  : `U.S. Equities · Top 10 of ${apiStatus?.universeCount ?? 39}`}
+                  : "U.S. Equities · Top 10"}
               </span>
             </div>
           </button>
@@ -742,9 +742,7 @@ function App() {
                 <div className="profile-popover" role="menu">
                   <div className="popover-head">
                     <strong>Marketbrief</strong>
-                    <span>
-                      U.S. Equities · Top 10 of {apiStatus?.universeCount ?? 39}
-                    </span>
+                    <span>U.S. Equities · Top 10</span>
                   </div>
                   <button
                     onClick={() => navigate("overview")}
