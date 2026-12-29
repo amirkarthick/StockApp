@@ -22,7 +22,7 @@ import {
   savePendingSubscriber,
   setSubscriberActive,
 } from "./db.js";
-import { getCompanySector } from "./company-names.js";
+import { getAllUniverseTickers, getCompanySector } from "./company-names.js";
 import {
   config,
   isAiConfigured,
@@ -213,56 +213,96 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
   }
 
   try {
-    const latest = await getLatestBriefing();
-    let metrics = null;
-    if (ticker && isMarketConfigured) {
-      try {
-        metrics = await getStockResearchMetrics(ticker);
-      } catch {
-        metrics = null;
-      }
+    const [latest, recentBriefings] = await Promise.all([
+      getLatestBriefing(),
+      getRecentBriefings(7),
+    ]);
+
+    const todayRuns = latest
+      ? await getBriefingRunsByDate(latest.date).catch(() => [])
+      : [];
+
+    // Detect any tickers mentioned in the question (up to 3, drawer ticker first)
+    const knownTickers = new Set(getAllUniverseTickers());
+    if (latest) {
+      latest.picks.forEach((p) => knownTickers.add(p.ticker));
+      (latest.candidates ?? []).forEach((c) => knownTickers.add(c.ticker));
+    }
+    const mentioned = new Set<string>();
+    if (ticker) mentioned.add(ticker);
+    const words = question.toUpperCase().match(/\b[A-Z.]{1,6}\b/g) ?? [];
+    for (const word of words) {
+      if (mentioned.size >= 3) break;
+      if (knownTickers.has(word)) mentioned.add(word);
     }
 
-    const pick =
-      ticker && latest
-        ? latest.picks.find((item) => item.ticker === ticker) ?? null
-        : null;
+    const fundamentalsByTicker: Record<string, unknown> = {};
+    if (isMarketConfigured && mentioned.size > 0) {
+      await Promise.all(
+        [...mentioned].map(async (symbol) => {
+          try {
+            fundamentalsByTicker[symbol] = await getStockResearchMetrics(symbol);
+          } catch {
+            // Skip if Finnhub call fails for one symbol
+          }
+        }),
+      );
+    }
 
     const contextPayload = {
       briefingDate: latest?.date ?? null,
+      generatedAt: latest?.generatedAt ?? null,
       dataAsOf: latest?.dataAsOf ?? null,
+      sourceCoverage: latest?.sourceCoverage ?? null,
+      warnings: latest?.warnings ?? [],
       benchmarks: latest?.benchmarks ?? [],
-      topPicksSummary:
-        latest?.picks.map((item) => ({
-          rank: item.rank,
-          ticker: item.ticker,
-          score: item.score,
-          price: item.price,
-          changePercent: Number(item.changePercent.toFixed(2)),
-          relativeChangePercent: Number(item.relativeChangePercent.toFixed(2)),
-          newsTone: item.newsTone,
+      topPicksFull:
+        latest?.picks.map((pick) => ({
+          rank: pick.rank,
+          ticker: pick.ticker,
+          sector: pick.sector ?? getCompanySector(pick.ticker),
+          price: pick.price,
+          changePercent: Number(pick.changePercent.toFixed(2)),
+          relativeChangePercent: Number(pick.relativeChangePercent.toFixed(2)),
+          score: pick.score,
+          scoreBreakdown: pick.scoreBreakdown ?? null,
+          newsTone: pick.newsTone,
+          reasons: pick.reasons,
+          risks: pick.risks,
+          headlines: pick.articles.map((a) => ({
+            headline: a.headline,
+            source: a.source,
+            publishedAt: a.publishedAt,
+          })),
         })) ?? [],
+      otherScreenedCandidates: latest?.candidates ?? [],
+      todayIntradayRuns: todayRuns.map((run) => ({
+        slot: run.slot,
+        generatedAt: run.generatedAt,
+        dataAsOf: run.dataAsOf,
+        picks: run.briefing.picks.map((p) => ({
+          rank: p.rank,
+          ticker: p.ticker,
+          score: p.score,
+          price: p.price,
+          changePercent: Number(p.changePercent.toFixed(2)),
+        })),
+      })),
+      recentDailyHistory: recentBriefings.map((b) => ({
+        date: b.date,
+        spyChange:
+          b.benchmarks.find((item) => item.symbol === "SPY")?.changePercent ??
+          null,
+        picks: b.picks.map((p) => ({
+          rank: p.rank,
+          ticker: p.ticker,
+          score: p.score,
+          price: p.price,
+          changePercent: Number(p.changePercent.toFixed(2)),
+        })),
+      })),
       focusedTicker: ticker,
-      focusedPick: pick
-        ? {
-            rank: pick.rank,
-            ticker: pick.ticker,
-            sector: pick.sector,
-            price: pick.price,
-            changePercent: Number(pick.changePercent.toFixed(2)),
-            relativeChangePercent: Number(pick.relativeChangePercent.toFixed(2)),
-            score: pick.score,
-            scoreBreakdown: pick.scoreBreakdown,
-            reasons: pick.reasons,
-            risks: pick.risks,
-            headlines: pick.articles.map((a) => ({
-              headline: a.headline,
-              source: a.source,
-              publishedAt: a.publishedAt,
-            })),
-          }
-        : null,
-      focusedFundamentals: metrics,
+      liveFundamentals: fundamentalsByTicker,
     };
 
     const systemInstruction = [
