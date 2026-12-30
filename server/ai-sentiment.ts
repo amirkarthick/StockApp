@@ -42,9 +42,9 @@ export async function analyzeHeadlineSentimentsWithGemini(
 
   const payload = candidates.map((candidate) => ({
     ticker: candidate.ticker,
-    headlines: candidate.articles.slice(0, 8).map((article) => ({
-      headline: article.headline.slice(0, 180),
-      summary: article.summary.slice(0, 180),
+    headlines: candidate.articles.slice(0, 6).map((article) => ({
+      headline: article.headline.slice(0, 160),
+      summary: article.summary.slice(0, 140),
     })),
   }));
 
@@ -67,28 +67,53 @@ export async function analyzeHeadlineSentimentsWithGemini(
 
   try {
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
-    const response = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: JSON.stringify(payload) }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 2048,
-          responseMimeType: "application/json",
+    const requestBody = JSON.stringify({
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: JSON.stringify(payload) }],
         },
-      }),
-      signal: AbortSignal.timeout(25_000),
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 2048,
+        responseMimeType: "application/json",
+      },
     });
 
-    if (!response.ok) {
-      const errorMessage = `HTTP ${response.status}`;
+    let response: Response | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      response = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody,
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (
+        (response.status === 503 || response.status === 429) &&
+        attempt === 0
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        continue;
+      }
+      break;
+    }
+
+    if (!response || !response.ok) {
+      let errorMessage = response ? `HTTP ${response.status}` : "No response";
+      if (response) {
+        try {
+          const errData = (await response.json()) as {
+            error?: { message?: string };
+          };
+          if (errData?.error?.message) {
+            errorMessage = `HTTP ${response.status}: ${errData.error.message}`;
+          }
+        } catch {
+          // Keep HTTP status fallback
+        }
+      }
       console.warn(
         `Gemini sentiment request failed (${errorMessage}); falling back to keyword tone.`,
       );
