@@ -150,14 +150,14 @@ export async function sendVerificationEmail(
   await sendEmail({
     to: email,
     subject: "Confirm your Marketbrief subscription",
-    text: `Confirm your Marketbrief email subscription (${scheduleLabel}): ${link}\n\nIf you did not request this, ignore this message.`,
+    text: `Confirm your weekday morning Marketbrief email subscription (sent once daily around 8:00 AM ET; web refreshes ${scheduleLabel}): ${link}\n\nIf you did not request this, ignore this message.`,
     html: `
       <div style="background:#f6f7f5;padding:32px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1b2824">
         <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e6ebe5;border-radius:12px;padding:28px">
           <p style="margin:0 0 12px;color:#2f765d;font-size:12px;font-weight:700;letter-spacing:1.2px">MARKETBRIEF</p>
           <h1 style="margin:0 0 10px;font-size:22px;color:#1b2824;letter-spacing:-0.4px">Confirm your subscription</h1>
           <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#5d6c63">
-            Click below to confirm your Marketbrief research briefings (${escapeHtml(scheduleLabel)}) with up to 10 evidence-backed U.S. stock ideas.
+            Click below to confirm one weekday morning email (around 8:00 AM ET) with up to 10 evidence-backed U.S. stock ideas. The web app also refreshes ${escapeHtml(scheduleLabel)}.
           </p>
           <p style="margin:0 0 22px">
             <a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 20px;background:#2f765d;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:700">Confirm subscription →</a>

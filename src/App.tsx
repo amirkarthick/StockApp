@@ -1492,9 +1492,8 @@ function Overview({
             </div>
             <h3>A calmer inbox starts here.</h3>
             <p>
-              Evidence-backed stock-research briefings, delivered{" "}
-              {scheduleLabel.charAt(0).toLowerCase()}
-              {scheduleLabel.slice(1)}.
+              One evidence-backed stock-research email, sent each weekday
+              morning around 8:00 AM ET.
             </p>
             <form className="email-form" onSubmit={onSubscribe}>
               <label className="sr-only" htmlFor="briefing-email">
@@ -1523,7 +1522,7 @@ function Overview({
               </p>
             ) : (
               <span className="email-footnote">
-                {scheduleLabel} · Double opt-in confirmation
+                Email once daily · Web refreshes {scheduleLabel}
               </span>
             )}
             <div className="email-divider" />

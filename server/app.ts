@@ -904,8 +904,8 @@ app.get("/api/subscriptions/verify", async (request, response) => {
     config.scheduleTimeZone,
   );
   const message = sentWelcomeBriefing
-    ? `You are subscribed to Marketbrief emails (${scheduleLabel}). We just sent the latest briefing to your inbox. You can unsubscribe using the link in any email.`
-    : `You are subscribed to Marketbrief emails (${scheduleLabel}). You will receive the next scheduled briefing, and you can unsubscribe using the link in any email.`;
+    ? `You are subscribed to one weekday morning Marketbrief email (around 8:00 AM ET). We just sent the latest briefing to your inbox, and the web app refreshes ${scheduleLabel}. Unsubscribe anytime using the link in any email.`
+    : `You are subscribed to one weekday morning Marketbrief email (around 8:00 AM ET). The web app refreshes ${scheduleLabel}, and you can unsubscribe anytime using the link in any email.`;
 
   response
     .type("html")
