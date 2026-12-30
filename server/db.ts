@@ -139,7 +139,30 @@ export async function updateSubscriberWatchlist(
   return (await getAdapter()).updateSubscriberWatchlist(tokenHash, tickers);
 }
 
-export type { AdminSubscriberRow, BriefingRun, BriefingRunSlot } from "./db-sqlite.js";
+export type {
+  AdminSubscriberRow,
+  AiLogEntryInput,
+  AiLogRow,
+  BriefingRun,
+  BriefingRunSlot,
+} from "./db-sqlite.js";
+
+export async function saveAiLog(
+  entry: import("./db-sqlite.js").AiLogEntryInput,
+): Promise<void> {
+  try {
+    await (await getAdapter()).saveAiLog(entry);
+  } catch (error) {
+    console.warn(
+      "Could not persist AI log:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+export async function listAiLogs(limit = 200) {
+  return (await getAdapter()).listAiLogs(limit);
+}
 
 export async function getBriefingRunsByDate(date: string) {
   return (await getAdapter()).getBriefingRunsByDate(date);

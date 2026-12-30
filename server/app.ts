@@ -19,8 +19,10 @@ import {
   getLatestBriefing,
   getRecentBriefings,
   getSubscriberByUnsubscribeToken,
+  listAiLogs,
   listAllSubscribers,
   listBriefingDates,
+  saveAiLog,
   savePendingSubscriber,
   setSubscriberActive,
   updateSubscriberWatchlist,
@@ -417,6 +419,23 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
       "NEVER give buy, sell, or hold instructions, price targets, or guarantees of returns. Always keep the tone calm, balanced, and informational.",
     ].join(" ");
 
+    const startedAt = Date.now();
+    const askInputPreview = JSON.stringify(
+      {
+        question,
+        focusedTicker: ticker,
+        contextSummary: {
+          briefingDate: latest?.date ?? null,
+          picksCount: latest?.picks.length ?? 0,
+          recentDays: recentBriefings.length,
+          liveFundamentalsTickers: Object.keys(fundamentalsByTicker),
+        },
+        contextPayload,
+      },
+      null,
+      2,
+    );
+
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
     const aiResponse = await fetch(apiUrl, {
       method: "POST",
@@ -451,6 +470,15 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
       } catch {
         // Keep status fallback
       }
+      await saveAiLog({
+        feature: "ask",
+        model: config.geminiModel,
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+        inputPreview: askInputPreview,
+        outputPreview: "",
+        errorMessage: detail,
+      });
       response.status(502).json({ error: `AI request failed: ${detail}` });
       return;
     }
@@ -459,6 +487,10 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string }> };
       }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+      };
     };
     const answer =
       aiJson.candidates?.[0]?.content?.parts
@@ -467,11 +499,33 @@ app.post("/api/ask", askLimiter, async (request: Request, response: Response) =>
         .trim() ?? "";
 
     if (!answer) {
+      await saveAiLog({
+        feature: "ask",
+        model: config.geminiModel,
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+        inputTokens: aiJson.usageMetadata?.promptTokenCount ?? null,
+        outputTokens: aiJson.usageMetadata?.candidatesTokenCount ?? null,
+        inputPreview: askInputPreview,
+        outputPreview: "",
+        errorMessage: "Empty answer returned.",
+      });
       response
         .status(502)
         .json({ error: "No answer returned. Please try rephrasing." });
       return;
     }
+
+    await saveAiLog({
+      feature: "ask",
+      model: config.geminiModel,
+      status: "ok",
+      latencyMs: Date.now() - startedAt,
+      inputTokens: aiJson.usageMetadata?.promptTokenCount ?? null,
+      outputTokens: aiJson.usageMetadata?.candidatesTokenCount ?? null,
+      inputPreview: askInputPreview,
+      outputPreview: answer,
+    });
 
     response.json({ answer });
   } catch (error) {
@@ -1104,6 +1158,39 @@ app.post(
 app.post("/api/admin/logout", (_request: Request, response: Response) => {
   clearAdminCookie(response);
   response.json({ authenticated: false });
+});
+
+app.get("/api/admin/ai-logs", async (request: Request, response: Response) => {
+  if (!isAdminAuthenticated(request)) {
+    response.status(401).json({ error: "Unauthorized." });
+    return;
+  }
+  const rows = await listAiLogs(200);
+  const okCount = rows.filter((r) => r.status === "ok").length;
+  const errorCount = rows.filter((r) => r.status === "error").length;
+  const sentimentCount = rows.filter((r) => r.feature === "sentiment").length;
+  const askCount = rows.filter((r) => r.feature === "ask").length;
+  const avgLatencyMs =
+    rows.length > 0
+      ? Math.round(rows.reduce((sum, r) => sum + r.latency_ms, 0) / rows.length)
+      : 0;
+  const totalTokens = rows.reduce(
+    (sum, r) => sum + (r.input_tokens ?? 0) + (r.output_tokens ?? 0),
+    0,
+  );
+  response.json({
+    logs: rows,
+    summary: {
+      total: rows.length,
+      ok: okCount,
+      errors: errorCount,
+      sentiment: sentimentCount,
+      ask: askCount,
+      avgLatencyMs,
+      totalTokens,
+      retentionDays: 14,
+    },
+  });
 });
 
 app.get("/api/admin/subscribers", async (request: Request, response: Response) => {

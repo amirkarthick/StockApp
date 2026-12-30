@@ -1,4 +1,5 @@
 import { config, isAiConfigured } from "./config.js";
+import { saveAiLog } from "./db.js";
 import { clampScore } from "./methodology.js";
 import type { MarketNews, StockPick } from "./types.js";
 
@@ -61,6 +62,9 @@ export async function analyzeHeadlineSentimentsWithGemini(
     "- keyRiskHeadline: copy the single most concerning headline verbatim, or null if none.",
   ].join("\n");
 
+  const startedAt = Date.now();
+  const inputPreview = JSON.stringify(payload, null, 2);
+
   try {
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
     const response = await fetch(apiUrl, {
@@ -84,9 +88,19 @@ export async function analyzeHeadlineSentimentsWithGemini(
     });
 
     if (!response.ok) {
+      const errorMessage = `HTTP ${response.status}`;
       console.warn(
-        `Gemini sentiment request failed (HTTP ${response.status}); falling back to keyword tone.`,
+        `Gemini sentiment request failed (${errorMessage}); falling back to keyword tone.`,
       );
+      await saveAiLog({
+        feature: "sentiment",
+        model: config.geminiModel,
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+        inputPreview,
+        outputPreview: "",
+        errorMessage,
+      });
       return resultMap;
     }
 
@@ -94,6 +108,10 @@ export async function analyzeHeadlineSentimentsWithGemini(
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string }> };
       }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+      };
     };
     const rawText =
       body.candidates?.[0]?.content?.parts
@@ -101,7 +119,20 @@ export async function analyzeHeadlineSentimentsWithGemini(
         .join("")
         .trim() ?? "";
 
-    if (!rawText) return resultMap;
+    if (!rawText) {
+      await saveAiLog({
+        feature: "sentiment",
+        model: config.geminiModel,
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+        inputTokens: body.usageMetadata?.promptTokenCount ?? null,
+        outputTokens: body.usageMetadata?.candidatesTokenCount ?? null,
+        inputPreview,
+        outputPreview: "",
+        errorMessage: "Empty response from AI model.",
+      });
+      return resultMap;
+    }
 
     const cleaned = rawText
       .replace(/^```json\s*/i, "")
@@ -121,7 +152,31 @@ export async function analyzeHeadlineSentimentsWithGemini(
       }>;
     };
 
-    if (!Array.isArray(parsed?.results)) return resultMap;
+    if (!Array.isArray(parsed?.results)) {
+      await saveAiLog({
+        feature: "sentiment",
+        model: config.geminiModel,
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+        inputTokens: body.usageMetadata?.promptTokenCount ?? null,
+        outputTokens: body.usageMetadata?.candidatesTokenCount ?? null,
+        inputPreview,
+        outputPreview: rawText,
+        errorMessage: "Response JSON missing results array.",
+      });
+      return resultMap;
+    }
+
+    await saveAiLog({
+      feature: "sentiment",
+      model: config.geminiModel,
+      status: "ok",
+      latencyMs: Date.now() - startedAt,
+      inputTokens: body.usageMetadata?.promptTokenCount ?? null,
+      outputTokens: body.usageMetadata?.candidatesTokenCount ?? null,
+      inputPreview,
+      outputPreview: JSON.stringify(parsed, null, 2),
+    });
 
     for (const item of parsed.results) {
       if (typeof item.ticker !== "string") continue;
@@ -163,6 +218,15 @@ export async function analyzeHeadlineSentimentsWithGemini(
     console.warn(
       `Gemini sentiment parsing failed (${message}); falling back to keyword tone.`,
     );
+    await saveAiLog({
+      feature: "sentiment",
+      model: config.geminiModel,
+      status: "error",
+      latencyMs: Date.now() - startedAt,
+      inputPreview,
+      outputPreview: "",
+      errorMessage: message,
+    });
   }
 
   return resultMap;

@@ -99,4 +99,21 @@ test("persists briefings and subscription delivery state", async () => {
   );
   assert.equal(await database.deleteSubscriber(friend.id), true);
   assert.equal((await database.listAllSubscribers()).length, 1);
+
+  // Verify AI call log persistence & listing (14-day window)
+  await database.saveAiLog({
+    feature: "sentiment",
+    model: "gemini-3.5-flash-lite",
+    status: "ok",
+    latencyMs: 420,
+    inputTokens: 300,
+    outputTokens: 120,
+    inputPreview: '[{"ticker":"AAPL"}]',
+    outputPreview: '{"results":[{"ticker":"AAPL","sentimentScore":65}]}',
+  });
+  const aiLogs = await database.listAiLogs(20);
+  assert.equal(aiLogs.length, 1);
+  assert.equal(aiLogs[0]?.feature, "sentiment");
+  assert.equal(aiLogs[0]?.status, "ok");
+  assert.equal(aiLogs[0]?.input_tokens, 300);
 });

@@ -51,6 +51,21 @@ database.exec(`
     error TEXT,
     UNIQUE (briefing_id, subscriber_id)
   );
+
+  CREATE TABLE IF NOT EXISTS ai_logs (
+    id INTEGER PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    feature TEXT NOT NULL CHECK (feature IN ('sentiment', 'ask')),
+    model TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok', 'error')),
+    latency_ms INTEGER NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    input_preview TEXT NOT NULL,
+    output_preview TEXT NOT NULL,
+    error_message TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_logs_created_at ON ai_logs(created_at);
 `);
 
 // Safe migration for existing SQLite databases created before watched_tickers
@@ -510,6 +525,84 @@ export async function beginDelivery(
     )
     .run(briefingId, subscriberId, now, new Date(Date.now() - 30 * 60_000).toISOString());
   return result.changes === 1;
+}
+
+export interface AiLogEntryInput {
+  feature: "sentiment" | "ask";
+  model: string;
+  status: "ok" | "error";
+  latencyMs: number;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  inputPreview: string;
+  outputPreview: string;
+  errorMessage?: string | null;
+}
+
+export interface AiLogRow {
+  id: number;
+  created_at: string;
+  feature: "sentiment" | "ask";
+  model: string;
+  status: "ok" | "error";
+  latency_ms: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  input_preview: string;
+  output_preview: string;
+  error_message: string | null;
+}
+
+const AI_LOG_RETENTION_DAYS = 14;
+const AI_LOG_MAX_PREVIEW = 8_000;
+
+function truncatePreview(value: string): string {
+  if (value.length <= AI_LOG_MAX_PREVIEW) return value;
+  return `${value.slice(0, AI_LOG_MAX_PREVIEW)}\n…[truncated ${value.length - AI_LOG_MAX_PREVIEW} chars]`;
+}
+
+export async function saveAiLog(entry: AiLogEntryInput): Promise<void> {
+  const now = new Date().toISOString();
+  const cutoff = new Date(
+    Date.now() - AI_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  database
+    .prepare(
+      `INSERT INTO ai_logs
+         (created_at, feature, model, status, latency_ms, input_tokens, output_tokens,
+          input_preview, output_preview, error_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      now,
+      entry.feature,
+      entry.model,
+      entry.status,
+      Math.max(0, Math.round(entry.latencyMs)),
+      entry.inputTokens ?? null,
+      entry.outputTokens ?? null,
+      truncatePreview(entry.inputPreview),
+      truncatePreview(entry.outputPreview),
+      entry.errorMessage ? entry.errorMessage.slice(0, 500) : null,
+    );
+  database.prepare(`DELETE FROM ai_logs WHERE created_at < ?`).run(cutoff);
+}
+
+export async function listAiLogs(limit = 200): Promise<AiLogRow[]> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const cutoff = new Date(
+    Date.now() - AI_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  return database
+    .prepare(
+      `SELECT id, created_at, feature, model, status, latency_ms,
+              input_tokens, output_tokens, input_preview, output_preview, error_message
+       FROM ai_logs
+       WHERE created_at >= ?
+       ORDER BY created_at DESC
+       LIMIT ?`,
+    )
+    .all(cutoff, safeLimit) as AiLogRow[];
 }
 
 export async function finishDelivery(

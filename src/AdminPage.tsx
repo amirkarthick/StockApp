@@ -21,6 +21,33 @@ type Summary = {
 };
 
 type FilterMode = "all" | "active" | "pending" | "inactive";
+type AdminTab = "subscribers" | "ai-logs";
+type AiLogFilter = "all" | "sentiment" | "ask" | "error";
+
+type AiLogRow = {
+  id: number;
+  created_at: string;
+  feature: "sentiment" | "ask";
+  model: string;
+  status: "ok" | "error";
+  latency_ms: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  input_preview: string;
+  output_preview: string;
+  error_message: string | null;
+};
+
+type AiLogsSummary = {
+  total: number;
+  ok: number;
+  errors: number;
+  sentiment: number;
+  ask: number;
+  avgLatencyMs: number;
+  totalTokens: number;
+  retentionDays: number;
+};
 
 export function AdminPage() {
   const [checkingSession, setCheckingSession] = useState(true);
@@ -50,6 +77,49 @@ export function AdminPage() {
   const [runningBriefing, setRunningBriefing] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const [tab, setTab] = useState<AdminTab>("subscribers");
+  const [aiLogs, setAiLogs] = useState<AiLogRow[]>([]);
+  const [aiLogsSummary, setAiLogsSummary] = useState<AiLogsSummary>({
+    total: 0,
+    ok: 0,
+    errors: 0,
+    sentiment: 0,
+    ask: 0,
+    avgLatencyMs: 0,
+    totalTokens: 0,
+    retentionDays: 14,
+  });
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [aiLogFilter, setAiLogFilter] = useState<AiLogFilter>("all");
+  const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
+
+  const loadAiLogs = useCallback(async () => {
+    setLoadingLogs(true);
+    try {
+      const res = await fetch("/api/admin/ai-logs", {
+        credentials: "same-origin",
+      });
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error("Could not load AI logs.");
+      }
+      const data = (await res.json()) as {
+        logs: AiLogRow[];
+        summary: AiLogsSummary;
+      };
+      setAiLogs(data.logs);
+      setAiLogsSummary(data.summary);
+    } catch (err) {
+      setNoticeIsError(true);
+      setNotice(err instanceof Error ? err.message : "Failed to load AI logs.");
+    } finally {
+      setLoadingLogs(false);
+    }
+  }, []);
 
   const loadSubscribers = useCallback(async () => {
     setLoadingList(true);
@@ -95,6 +165,7 @@ export function AdminPage() {
         setAuthenticated(data.authenticated);
         if (data.authenticated) {
           void loadSubscribers();
+          void loadAiLogs();
         }
       } catch {
         if (active) setAuthenticated(false);
@@ -106,7 +177,7 @@ export function AdminPage() {
     return () => {
       active = false;
     };
-  }, [loadSubscribers]);
+  }, [loadSubscribers, loadAiLogs]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -130,7 +201,7 @@ export function AdminPage() {
       setPassword("");
       setAuthenticated(true);
       setNotice("");
-      await loadSubscribers();
+      await Promise.all([loadSubscribers(), loadAiLogs()]);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Login failed.");
     } finally {
@@ -145,6 +216,7 @@ export function AdminPage() {
     });
     setAuthenticated(false);
     setSubscribers([]);
+    setAiLogs([]);
     setNotice("");
   }
 
@@ -245,7 +317,7 @@ export function AdminPage() {
       setNotice(
         `Briefing generated (${picks} ideas) · ${sent} email${sent === 1 ? "" : "s"} sent${failed > 0 ? `, ${failed} failed` : ""}.`,
       );
-      await loadSubscribers();
+      await Promise.all([loadSubscribers(), loadAiLogs()]);
     } catch (err) {
       setNoticeIsError(true);
       setNotice(err instanceof Error ? err.message : "Briefing run failed.");
@@ -253,6 +325,16 @@ export function AdminPage() {
       setRunningBriefing(false);
     }
   }
+
+  const filteredLogs = useMemo(() => {
+    return aiLogs.filter((entry) => {
+      if (aiLogFilter === "sentiment" && entry.feature !== "sentiment")
+        return false;
+      if (aiLogFilter === "ask" && entry.feature !== "ask") return false;
+      if (aiLogFilter === "error" && entry.status !== "error") return false;
+      return true;
+    });
+  }, [aiLogs, aiLogFilter]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -371,6 +453,32 @@ export function AdminPage() {
         </p>
       )}
 
+      <div className="admin-tabs" role="tablist" aria-label="Admin sections">
+        <button
+          aria-selected={tab === "subscribers"}
+          className={`filter-pill ${tab === "subscribers" ? "active" : ""}`}
+          onClick={() => setTab("subscribers")}
+          role="tab"
+          type="button"
+        >
+          Subscribers ({summary.total})
+        </button>
+        <button
+          aria-selected={tab === "ai-logs"}
+          className={`filter-pill ${tab === "ai-logs" ? "active" : ""}`}
+          onClick={() => {
+            setTab("ai-logs");
+            if (aiLogs.length === 0) void loadAiLogs();
+          }}
+          role="tab"
+          type="button"
+        >
+          AI Logs ({aiLogsSummary.total})
+        </button>
+      </div>
+
+      {tab === "subscribers" ? (
+      <>
       <div className="history-kpi-grid admin-kpis">
         <div className="history-kpi-card">
           <span>Total subscribers</span>
@@ -570,6 +678,148 @@ export function AdminPage() {
           </table>
         </div>
       </section>
+      </>
+      ) : (
+      <>
+      <div className="history-kpi-grid admin-kpis">
+        <div className="history-kpi-card">
+          <span>AI calls (14d)</span>
+          <strong>{aiLogsSummary.total}</strong>
+        </div>
+        <div className="history-kpi-card">
+          <span>Succeeded</span>
+          <strong className="value-up">{aiLogsSummary.ok}</strong>
+        </div>
+        <div className="history-kpi-card">
+          <span>Errors / Fallbacks</span>
+          <strong className={aiLogsSummary.errors > 0 ? "value-down" : ""}>
+            {aiLogsSummary.errors}
+          </strong>
+        </div>
+        <div className="history-kpi-card">
+          <span>Avg latency</span>
+          <strong>
+            {aiLogsSummary.avgLatencyMs > 0
+              ? `${aiLogsSummary.avgLatencyMs} ms`
+              : "—"}
+          </strong>
+        </div>
+      </div>
+
+      <section className="method-table-card admin-panel">
+        <div className="filter-row admin-filters">
+          <div className="filter-pills" role="group" aria-label="Filter AI logs">
+            {(
+              [
+                ["all", `All (${aiLogsSummary.total})`],
+                ["sentiment", `Sentiment (${aiLogsSummary.sentiment})`],
+                ["ask", `Ask AI (${aiLogsSummary.ask})`],
+                ["error", `Errors (${aiLogsSummary.errors})`],
+              ] as Array<[AiLogFilter, string]>
+            ).map(([mode, label]) => (
+              <button
+                className={`filter-pill ${aiLogFilter === mode ? "active" : ""}`}
+                key={mode}
+                onClick={() => setAiLogFilter(mode)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            className="button-secondary admin-btn-flat"
+            disabled={loadingLogs}
+            onClick={() => void loadAiLogs()}
+            type="button"
+          >
+            {loadingLogs ? "Refreshing…" : "Refresh logs"}
+          </button>
+        </div>
+
+        <p className="ai-logs-note">
+          Rolling 14-day audit window · API keys and subscriber emails are never
+          logged · Payloads capped at 8 KB each.
+          {aiLogsSummary.totalTokens > 0
+            ? ` Total tokens (14d): ${aiLogsSummary.totalTokens.toLocaleString()}.`
+            : ""}
+        </p>
+
+        <div className="ai-logs-list">
+          {filteredLogs.length === 0 ? (
+            <div className="admin-empty-cell">
+              {loadingLogs
+                ? "Loading AI logs…"
+                : "No AI calls logged in the last 14 days yet. Run a briefing or ask Marketbrief AI to capture entries."}
+            </div>
+          ) : (
+            filteredLogs.map((entry) => {
+              const isOpen = expandedLogId === entry.id;
+              return (
+                <article
+                  className={`ai-log-card ${entry.status === "error" ? "is-error" : ""}`}
+                  key={entry.id}
+                >
+                  <button
+                    aria-expanded={isOpen}
+                    className="ai-log-head"
+                    onClick={() =>
+                      setExpandedLogId(isOpen ? null : entry.id)
+                    }
+                    type="button"
+                  >
+                    <div className="ai-log-meta">
+                      <span
+                        className={`status-pill ${entry.status === "ok" ? "status-top-10" : "status-unranked"}`}
+                      >
+                        {entry.status === "ok" ? "OK" : "Error"}
+                      </span>
+                      <span className="ai-log-feature">
+                        {entry.feature === "sentiment"
+                          ? "Sentiment pass"
+                          : "Ask AI"}
+                      </span>
+                      <span className="ai-log-model">{entry.model}</span>
+                    </div>
+                    <div className="ai-log-stats">
+                      <span>{entry.latency_ms} ms</span>
+                      {(entry.input_tokens !== null ||
+                        entry.output_tokens !== null) && (
+                        <span>
+                          {(entry.input_tokens ?? 0) +
+                            (entry.output_tokens ?? 0)}{" "}
+                          tok
+                        </span>
+                      )}
+                      <span>{formatEtDateTime(entry.created_at)}</span>
+                      <span className="ai-log-toggle">
+                        {isOpen ? "Hide" : "Inspect"}
+                      </span>
+                    </div>
+                  </button>
+                  {entry.error_message && (
+                    <p className="ai-log-error-msg">{entry.error_message}</p>
+                  )}
+                  {isOpen && (
+                    <div className="ai-log-body">
+                      <div>
+                        <h4>Input sent to AI Model</h4>
+                        <pre>{entry.input_preview || "—"}</pre>
+                      </div>
+                      <div>
+                        <h4>Output returned</h4>
+                        <pre>{entry.output_preview || "—"}</pre>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
+        </div>
+      </section>
+      </>
+      )}
     </div>
   );
 }
