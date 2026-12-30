@@ -1,4 +1,5 @@
 import { config } from "../config.js";
+import { getRecentSecFilings } from "./sec.js";
 import type {
   AnalystConsensus,
   Benchmark,
@@ -230,6 +231,7 @@ export async function getStockResearchMetrics(
     quoteResult,
     candleResult,
     recResult,
+    secResult,
   ] = await Promise.allSettled([
     request<RawMetricResponse>(
       `/stock/metric?symbol=${encodeURIComponent(normalized)}&metric=all`,
@@ -245,6 +247,7 @@ export async function getStockResearchMetrics(
     request<RawRecommendationItem[]>(
       `/stock/recommendation?symbol=${encodeURIComponent(normalized)}`,
     ),
+    getRecentSecFilings(normalized, 6),
   ]);
 
   const m =
@@ -313,6 +316,8 @@ export async function getStockResearchMetrics(
     };
   }
 
+  const secFilings = secResult.status === "fulfilled" ? secResult.value : [];
+
   const data: StockResearchMetrics = {
     symbol: normalized,
     fetchedAt: new Date().toISOString(),
@@ -343,6 +348,7 @@ export async function getStockResearchMetrics(
     earningsHistory,
     nextEarnings,
     analystConsensus,
+    secFilings,
   };
 
   researchCache.set(normalized, {

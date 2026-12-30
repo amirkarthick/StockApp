@@ -49,7 +49,7 @@ score = round(tone * 0.50 + market * 0.35 + coverage * 0.15)
 - [x] Postgres archive saving daily snapshots (`briefings`) + all 3 intraday runs (`briefing_runs`: `8 AM / 1 PM / 6 PM ET`)
 - [x] **History (`/history`)** Daily & Monthly views with hybrid SVG charts, **Track Our Picks Scorecard**, mobile card layout, and CSV export
 - [x] **Fundamentals snapshot** (`Market cap`, `P/E`, `Forward P/E`, `P/S`, `Div. yield`, `Rev. growth`, `Net margin`, `ROE`, `Debt/Equity`, `Beta`, `52W range`, `50/200DMA`)
-- [ ] **7-day signal score sparkline** directly on cards
+- [x] **7-day signal score sparkline** directly on cards
 
 ### Phase 3: Full Intelligence Platform — *In Progress*
 - [x] Automated weekday **Brevo HTML email digest** (1 morning email ~8 AM ET; web refreshes 3×/day) + `List-Unsubscribe` header
@@ -57,7 +57,8 @@ score = round(tone * 0.50 + market * 0.35 + coverage * 0.15)
 - [x] **Side-by-side Compare mode** with shareable `/?compare=` links
 - [x] **Admin dashboard (`/admin`)** with `ADMIN_PASSWORD` HTTP-only session cookie
 - [x] Expanded coverage universe from `39` to **`60`** liquid U.S. stocks + lookup for **any** U.S. ticker
-- [ ] **Official SEC EDGAR filings digest** (`8-K` & `10-Q` key deltas in plain English)
+- [x] **Official SEC EDGAR filings digest** (`8-K`, `10-Q` & `10-K` direct links & descriptions)
+- [x] **Public hero copy refresh** (*"without the black box"* + trust strip)
 - [ ] **Primary-inbox email upgrade** (Gmail SMTP or authenticated custom domain in Brevo)
-- [ ] **Public hero copy refresh** & **smart watchlist email alerts**
+- [ ] **Smart watchlist email alerts**
 - [ ] Expand screened universe further (`100–500` liquid U.S. stocks) with caching

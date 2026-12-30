@@ -245,6 +245,35 @@ export function ResearchMetricsPanel({
           </section>
         );
       })()}
+
+      {metrics.secFilings && metrics.secFilings.length > 0 && (
+        <section className="drawer-section">
+          <div className="drawer-section-head">
+            <h3>Official SEC filings</h3>
+            <span className="drawer-muted">EDGAR · Direct links</span>
+          </div>
+          <div className="sec-filings-list">
+            {metrics.secFilings.map((filing, idx) => (
+              <a
+                className="sec-filing-row"
+                href={filing.url}
+                key={`${filing.form}-${filing.filingDate}-${idx}`}
+                rel="noreferrer"
+                target="_blank"
+              >
+                <span className={`sec-form-badge sec-form-${filing.form.toLowerCase().replace(/[^a-z0-9]/g, "")}`}>
+                  {filing.form}
+                </span>
+                <span className="sec-filing-copy">
+                  <strong>{filing.label}</strong>
+                  <span>{filing.description}</span>
+                </span>
+                <span className="sec-filing-date">{filing.filingDate}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }

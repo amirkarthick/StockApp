@@ -594,6 +594,7 @@ function App() {
             comparisonLabel={comparisonLabel}
             dateLabel={dateLabel}
             email={email}
+            history={history}
             notice={notice}
             noticeIsError={noticeIsError}
             onEmailChange={setEmail}
@@ -720,6 +721,7 @@ function Overview({
   picks,
   previousPicks,
   comparisonLabel,
+  history,
   apiStatus,
   apiError,
   scheduleLabel,
@@ -741,6 +743,7 @@ function Overview({
   picks: StockPick[];
   previousPicks: Array<{ ticker: string; rank: number; score: number }>;
   comparisonLabel: string | null;
+  history: HistoryEntry[];
   apiStatus: ApiStatus | null;
   apiError: string;
   scheduleLabel: string;
@@ -934,14 +937,24 @@ function Overview({
     <div className="page-wrap">
       <div className="eyebrow">
         <span className="eyebrow-line" />
-        YOUR MARKET, MADE CLEAR
+        DAILY U.S. EQUITY INTELLIGENCE
       </div>
       <section className="welcome-row">
         <div>
           <h1>{greeting}</h1>
           <p className="welcome-subtitle">
-            A thoughtful start to your investing research.
+            AI-powered investment research and intelligence — without the black
+            box.
           </p>
+          <div className="trust-strip" aria-label="Platform guarantees">
+            <span>Timestamped quotes</span>
+            <span>·</span>
+            <span>Direct source links</span>
+            <span>·</span>
+            <span>Published formula</span>
+            <span>·</span>
+            <span>Research only</span>
+          </div>
         </div>
         <div className="date-chip">
           <Icon name="clock" size={16} />
@@ -1285,6 +1298,15 @@ function Overview({
                                 (item) => item.ticker === pick.ticker,
                               ) ?? null
                             : undefined;
+                        const scoreHistory = [...history]
+                          .reverse()
+                          .slice(-7)
+                          .map(
+                            (entry) =>
+                              entry.picks.find((p) => p.ticker === pick.ticker)
+                                ?.score,
+                          )
+                          .filter((val): val is number => typeof val === "number");
                         return (
                           <StockPickCard
                             comparisonLabel={comparisonLabel}
@@ -1300,6 +1322,7 @@ function Overview({
                             }
                             pick={pick}
                             previousPick={prev}
+                            scoreHistory={scoreHistory}
                           />
                         );
                       })}

@@ -110,6 +110,15 @@ export interface AnalystConsensus {
   strongSell: number;
 }
 
+export interface SecFiling {
+  form: string;
+  label: string;
+  filingDate: string;
+  reportDate: string | null;
+  description: string;
+  url: string;
+}
+
 export interface StockResearchMetrics {
   symbol: string;
   fetchedAt: string;
@@ -140,4 +149,5 @@ export interface StockResearchMetrics {
   earningsHistory: EarningsQuarter[];
   nextEarnings: UpcomingEarnings | null;
   analystConsensus?: AnalystConsensus | null;
+  secFilings?: SecFiling[];
 }

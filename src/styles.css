@@ -6337,3 +6337,132 @@ h1 {
 :root[data-theme="dark"] .consensus-legend strong {
   color: #edf4ef;
 }
+
+/* ── Trust Strip, Score Sparkline & SEC EDGAR Filings ──────── */
+.trust-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  color: #7c8b82;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+:root[data-theme="dark"] .trust-strip {
+  color: #8fa297;
+}
+
+.score-sparkline {
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.sec-filings-list {
+  display: grid;
+  gap: 6px;
+}
+
+.sec-filing-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid #e6ece6;
+  border-radius: 7px;
+  background: #fbfcfa;
+  text-decoration: none;
+  color: inherit;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.sec-filing-row:hover {
+  border-color: #9ec5b0;
+  background: #f1f7f3;
+}
+
+:root[data-theme="dark"] .sec-filing-row {
+  background: #1a241f;
+  border-color: #293830;
+}
+
+:root[data-theme="dark"] .sec-filing-row:hover {
+  border-color: #4b9470;
+  background: #202f27;
+}
+
+.sec-form-badge {
+  display: inline-grid;
+  place-items: center;
+  padding: 3px 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  background: #e8f1eb;
+  color: #255a41;
+}
+
+.sec-form-10k {
+  background: #e7eef9;
+  color: #2b5485;
+}
+
+.sec-form-10q {
+  background: #e8f3ec;
+  color: #266045;
+}
+
+.sec-form-8k {
+  background: #f5efe2;
+  color: #7d5f2d;
+}
+
+:root[data-theme="dark"] .sec-form-10k {
+  background: #1a2838;
+  color: #84b6e6;
+}
+
+:root[data-theme="dark"] .sec-form-10q {
+  background: #1a3025;
+  color: #7bd0a8;
+}
+
+:root[data-theme="dark"] .sec-form-8k {
+  background: #2c2418;
+  color: #e2be81;
+}
+
+.sec-filing-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sec-filing-copy strong {
+  font-size: 11.5px;
+  color: #22352b;
+}
+
+:root[data-theme="dark"] .sec-filing-copy strong {
+  color: #e8f0eb;
+}
+
+.sec-filing-copy span {
+  font-size: 10px;
+  color: #7b8880;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sec-filing-date {
+  font-size: 10px;
+  font-weight: 600;
+  color: #6e7d74;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

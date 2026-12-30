@@ -9,10 +9,53 @@ import {
 } from "./format";
 import { Icon, MoveSparkline } from "./icons";
 
+function ScoreTrendSparkline({ scores }: { scores: number[] }) {
+  if (scores.length < 2) return null;
+  const width = 46;
+  const height = 16;
+  const minVal = Math.min(...scores) - 2;
+  const maxVal = Math.max(...scores) + 2;
+  const span = Math.max(4, maxVal - minVal);
+  const coords = scores.map((val, idx) => {
+    const x = 2 + (idx / (scores.length - 1)) * (width - 4);
+    const y = 2 + (height - 4) - ((val - minVal) / span) * (height - 4);
+    return [x, y] as const;
+  });
+  const d = coords
+    .map(([x, y], idx) => `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`)
+    .join(" ");
+  const last = coords[coords.length - 1] ?? [width - 2, height / 2];
+  const rising = (scores[scores.length - 1] ?? 0) >= (scores[0] ?? 0);
+  const stroke = rising ? "#2f765d" : "#b85d4b";
+
+  return (
+    <svg
+      aria-label={`Recent signal score trend: ${scores.join(", ")}`}
+      className="score-sparkline"
+      height={height}
+      role="img"
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+    >
+      <title>{`Recent scores: ${scores.join(" → ")}`}</title>
+      <path
+        d={d}
+        fill="none"
+        stroke={stroke}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.6"
+      />
+      <circle cx={last[0]} cy={last[1]} fill={stroke} r="2" />
+    </svg>
+  );
+}
+
 export function StockPickCard({
   pick,
   previousPick,
   comparisonLabel,
+  scoreHistory,
   expanded,
   isWatched: _isWatched,
   isCompared,
@@ -24,6 +67,7 @@ export function StockPickCard({
   pick: StockPick;
   previousPick?: { ticker: string; rank: number; score: number } | null;
   comparisonLabel?: string | null;
+  scoreHistory?: number[];
   expanded: boolean;
   isWatched: boolean;
   isCompared: boolean;
@@ -115,6 +159,9 @@ export function StockPickCard({
         <div>
           <span>Research signal</span>
           <strong>{pick.score}/100</strong>
+          {scoreHistory && scoreHistory.length >= 2 && (
+            <ScoreTrendSparkline scores={scoreHistory} />
+          )}
           {scoreDelta !== 0 && (
             <span
               className={`score-delta ${scoreDelta > 0 ? "value-up" : "value-down"}`}
