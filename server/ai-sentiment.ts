@@ -77,7 +77,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
       ],
       generationConfig: {
         temperature: 0.1,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 8192,
         responseMimeType: "application/json",
       },
     });
@@ -132,6 +132,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
     const body = (await response.json()) as {
       candidates?: Array<{
         content?: { parts?: Array<{ text?: string }> };
+        finishReason?: string;
       }>;
       usageMetadata?: {
         promptTokenCount?: number;
@@ -163,9 +164,10 @@ export async function analyzeHeadlineSentimentsWithGemini(
       .replace(/^```json\s*/i, "")
       .replace(/^```\s*/i, "")
       .replace(/```$/, "")
+      .replace(/,\s*([}\]])/g, "$1")
       .trim();
 
-    const parsed = JSON.parse(cleaned) as {
+    let parsed: {
       results?: Array<{
         ticker?: unknown;
         sentimentScore?: unknown;
@@ -176,6 +178,31 @@ export async function analyzeHeadlineSentimentsWithGemini(
         keyRiskHeadline?: unknown;
       }>;
     };
+    try {
+      parsed = JSON.parse(cleaned) as typeof parsed;
+    } catch (parseError) {
+      const reason = body.candidates?.[0]?.finishReason;
+      const detail =
+        parseError instanceof Error ? parseError.message : "Invalid JSON";
+      const errorMessage = reason
+        ? `${detail} (finishReason: ${reason})`
+        : detail;
+      console.warn(
+        `Gemini sentiment JSON parse failed (${errorMessage}); falling back to keyword tone.`,
+      );
+      await saveAiLog({
+        feature: "sentiment",
+        model: config.geminiModel,
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+        inputTokens: body.usageMetadata?.promptTokenCount ?? null,
+        outputTokens: body.usageMetadata?.candidatesTokenCount ?? null,
+        inputPreview,
+        outputPreview: rawText,
+        errorMessage,
+      });
+      return resultMap;
+    }
 
     if (!Array.isArray(parsed?.results)) {
       await saveAiLog({
