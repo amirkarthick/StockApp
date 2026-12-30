@@ -4,6 +4,7 @@ import {
 } from "../server/company-names.js";
 import {
   computeRoundedSpread,
+  computeSignalScore,
   NEGATIVE_TERMS,
   POSITIVE_TERMS,
   roundOneDecimal,
@@ -129,10 +130,6 @@ function shortenHeadline(headline: string, maxLength = 74): string {
   return `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
 const BOILERPLATE_RISK =
   "Recent coverage contains negative or contrary headline terms; review the linked articles.";
 
@@ -193,21 +190,17 @@ export function normalizeBriefingPicks(
     }
 
     if (!scoreBreakdown) {
-      const total = posCount + negCount;
-      const toneScore =
-        total === 0
-          ? 50
-          : clamp(50 + ((posCount - negCount) / total) * 38, 10, 90);
-      const marketScore = clamp(
-        50 + (pick.changePercent - spy) * 4,
-        0,
-        100,
-      );
-      const coverageScore = clamp(45 + uniqueArticles.length * 8, 45, 100);
+      const { components } = computeSignalScore({
+        pos: posCount,
+        neg: negCount,
+        stockPct: pick.changePercent,
+        spyPct: spy,
+        articleCount: uniqueArticles.length,
+      });
       scoreBreakdown = {
-        toneScore: Math.round(toneScore),
-        marketScore: Math.round(marketScore),
-        coverageScore: Math.round(coverageScore),
+        toneScore: components.tone,
+        marketScore: components.market,
+        coverageScore: components.coverage,
         positiveMatches: [...positiveMatchesSet],
         negativeMatches: [...negativeMatchesSet],
         articleCount: uniqueArticles.length,

@@ -4,11 +4,11 @@ import {
 } from "./company-names.js";
 import {
   computeRoundedSpread,
+  computeSignalScore,
   NEGATIVE_TERMS,
   POSITIVE_TERMS,
   roundOneDecimal,
   SCORE_THRESHOLD,
-  SCORING_WEIGHTS,
 } from "./methodology.js";
 import type {
   CandidateSummary,
@@ -17,10 +17,6 @@ import type {
   ScoreBreakdown,
   StockPick,
 } from "./types.js";
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -52,7 +48,8 @@ export function getArticleKey(article: {
 
 function classifyTone(articles: MarketNews[]): {
   tone: StockPick["newsTone"];
-  score: number;
+  positiveCount: number;
+  negativeCount: number;
   positiveMatches: string[];
   negativeMatches: string[];
   negativeHeadline?: string;
@@ -82,25 +79,28 @@ function classifyTone(articles: MarketNews[]): {
   if (total === 0) {
     return {
       tone: "neutral",
-      score: 50,
+      positiveCount,
+      negativeCount,
       positiveMatches,
       negativeMatches,
       negativeHeadline,
     };
   }
 
-  const score = clamp(
-    50 + ((positiveCount - negativeCount) / total) * 38,
-    10,
-    90,
-  );
   const tone =
     positiveCount > negativeCount
       ? "positive"
       : negativeCount > positiveCount
         ? "negative"
         : "mixed";
-  return { tone, score, positiveMatches, negativeMatches, negativeHeadline };
+  return {
+    tone,
+    positiveCount,
+    negativeCount,
+    positiveMatches,
+    negativeMatches,
+    negativeHeadline,
+  };
 }
 
 function shortenHeadline(headline: string, maxLength = 78): string {
@@ -140,19 +140,18 @@ export function scoreCandidate(
     quote.changePercent,
     marketChangePercent,
   );
-  const rawRelative = quote.changePercent - marketChangePercent;
-  const marketScore = clamp(50 + rawRelative * 4, 0, 100);
-  const coverageScore = clamp(45 + relevantArticles.length * 8, 45, 100);
-  const score = Math.round(
-    tone.score * SCORING_WEIGHTS.tone +
-      marketScore * SCORING_WEIGHTS.market +
-      coverageScore * SCORING_WEIGHTS.coverage,
-  );
+  const { score, components } = computeSignalScore({
+    pos: tone.positiveCount,
+    neg: tone.negativeCount,
+    stockPct: quote.changePercent,
+    spyPct: marketChangePercent,
+    articleCount: relevantArticles.length,
+  });
 
   const scoreBreakdown: ScoreBreakdown = {
-    toneScore: Math.round(tone.score),
-    marketScore: Math.round(marketScore),
-    coverageScore: Math.round(coverageScore),
+    toneScore: components.tone,
+    marketScore: components.market,
+    coverageScore: components.coverage,
     positiveMatches: tone.positiveMatches,
     negativeMatches: tone.negativeMatches,
     articleCount: relevantArticles.length,

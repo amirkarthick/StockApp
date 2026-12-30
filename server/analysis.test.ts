@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rankCandidates, scoreCandidate } from "./analysis.js";
-import { formatScheduleLabel } from "./methodology.js";
+import { computeSignalScore, formatScheduleLabel } from "./methodology.js";
 import type { MarketNews, MarketQuote } from "./types.js";
 
 function quote(symbol: string, changePercent: number): MarketQuote {
@@ -188,4 +188,45 @@ test("formats cron schedule into plain English", () => {
     formatScheduleLabel("0 8 * * 1-5", "America/New_York"),
     "Weekdays at 8:00 AM ET",
   );
+});
+
+test("computeSignalScore applies smoothed tone, relative momentum, and 0-100 coverage", () => {
+  // Neutral / zero-keyword case (no NaN)
+  const neutral = computeSignalScore({
+    pos: 0,
+    neg: 0,
+    stockPct: 0,
+    spyPct: 0,
+    articleCount: 0,
+  });
+  assert.equal(neutral.components.tone, 50);
+  assert.equal(neutral.components.market, 50);
+  assert.equal(neutral.components.coverage, 0);
+  assert.equal(neutral.score, 43);
+
+  // Single positive keyword is dampened by +2 smoothing (63 instead of 88)
+  const single = computeSignalScore({
+    pos: 1,
+    neg: 0,
+    stockPct: 1,
+    spyPct: 1,
+    articleCount: 1,
+  });
+  assert.equal(single.components.tone, 63);
+  assert.equal(single.components.market, 50);
+  assert.equal(single.components.coverage, 14);
+  assert.equal(single.score, 51);
+
+  // Saturation at 8 articles & strong positive consensus
+  const strong = computeSignalScore({
+    pos: 10,
+    neg: 0,
+    stockPct: 5,
+    spyPct: 0,
+    articleCount: 8,
+  });
+  assert.equal(strong.components.tone, 83);
+  assert.equal(strong.components.market, 70);
+  assert.equal(strong.components.coverage, 100);
+  assert.equal(strong.score, 81);
 });

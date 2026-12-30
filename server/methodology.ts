@@ -63,15 +63,56 @@ export interface ScoringFactor {
   description: string;
 }
 
+export function clampScore(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+export function computeSignalScore(input: {
+  pos: number;
+  neg: number;
+  stockPct: number;
+  spyPct: number;
+  articleCount: number;
+}) {
+  const { pos, neg, stockPct, spyPct, articleCount } = input;
+
+  // Smoothed tone: avoids NaN when pos + neg === 0 and dampens single-keyword spikes
+  const tone = clampScore(50 + ((pos - neg) / (pos + neg + 2)) * 40, 10, 90);
+
+  // Relative daily momentum vs SPY (±12.5 pp saturates at 0/100)
+  const market = clampScore(50 + (stockPct - spyPct) * 4, 0, 100);
+
+  // Direct headline coverage (0 articles = 0, ~7–8 articles ≈ 100)
+  const coverage = clampScore(articleCount * 14, 0, 100);
+
+  const score = Math.round(
+    tone * SCORING_WEIGHTS.tone +
+      market * SCORING_WEIGHTS.market +
+      coverage * SCORING_WEIGHTS.coverage,
+  );
+
+  return {
+    score,
+    tone,
+    market,
+    coverage,
+    components: {
+      tone: Math.round(tone),
+      market: Math.round(market),
+      coverage: Math.round(coverage),
+    },
+  };
+}
+
 export const SCORING_FACTORS: ScoringFactor[] = [
   {
     id: "tone",
     label: "Headline tone",
     weightPercent: Math.round(SCORING_WEIGHTS.tone * 100),
-    formula: "clamp(50 + ((pos − neg) / (pos + neg)) × 38, 10, 90)",
+    formula: "clamp(50 + ((pos − neg) / (pos + neg + 2)) × 40, 10, 90)",
     range: "10–90 (50 neutral)",
     description:
-      "Keyword balance across matched recent headlines and summaries using the published positive and negative term lists.",
+      "Smoothed keyword balance across matched recent headlines and summaries. The +2 denominator prevents single-keyword spikes.",
   },
   {
     id: "market",
@@ -80,16 +121,16 @@ export const SCORING_FACTORS: ScoringFactor[] = [
     formula: "clamp(50 + (stock% − SPY%) × 4, 0, 100)",
     range: "0–100",
     description:
-      "Daily price move relative to the S&P 500 ETF (SPY). Each percentage point of outperformance adds 4 points before weighting.",
+      "Daily price move relative to the S&P 500 ETF (SPY). Each percentage point of outperformance adds 4 points (±12.5 pp saturates at 0/100).",
   },
   {
     id: "coverage",
     label: "Headline coverage",
     weightPercent: Math.round(SCORING_WEIGHTS.coverage * 100),
-    formula: "clamp(45 + articleCount × 8, 45, 100)",
-    range: "45–100",
+    formula: "clamp(articleCount × 14, 0, 100)",
+    range: "0–100",
     description:
-      "Rewards tickers with broader recent direct news coverage (saturating around 7 matched articles).",
+      "Direct recent headline coverage (0 articles = 0, saturating around 7–8 matched articles).",
   },
 ];
 
