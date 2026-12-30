@@ -64,9 +64,12 @@ export async function analyzeHeadlineSentimentsWithGemini(
 
   const startedAt = Date.now();
   const inputPreview = JSON.stringify(payload, null, 2);
+  const modelsToTry = [
+    ...new Set([config.geminiModel, config.geminiFallbackModel].filter(Boolean)),
+  ];
+  let activeModel = config.geminiModel;
 
   try {
-    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
     const requestBody = JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [
@@ -83,48 +86,64 @@ export async function analyzeHeadlineSentimentsWithGemini(
     });
 
     let response: Response | undefined;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      response = await fetch(apiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: requestBody,
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (
-        (response.status === 503 || response.status === 429) &&
-        attempt === 0
-      ) {
-        await new Promise((resolve) => setTimeout(resolve, 1_500));
-        continue;
-      }
-      break;
-    }
+    let lastErrorMessage = "No response";
+    const retryDelaysMs = [2_000, 5_000];
 
-    if (!response || !response.ok) {
-      let errorMessage = response ? `HTTP ${response.status}` : "No response";
-      if (response) {
+    outer: for (let modelIdx = 0; modelIdx < modelsToTry.length; modelIdx += 1) {
+      const modelName = modelsToTry[modelIdx]!;
+      activeModel = modelName;
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+      const maxAttempts = modelIdx === 0 ? 3 : 2;
+
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        response = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: requestBody,
+          signal: AbortSignal.timeout(25_000),
+        });
+        if (response.ok) break outer;
+
+        lastErrorMessage = `HTTP ${response.status} (${modelName})`;
         try {
           const errData = (await response.json()) as {
             error?: { message?: string };
           };
           if (errData?.error?.message) {
-            errorMessage = `HTTP ${response.status}: ${errData.error.message}`;
+            lastErrorMessage = `HTTP ${response.status} (${modelName}): ${errData.error.message}`;
           }
         } catch {
           // Keep HTTP status fallback
         }
+
+        const isTransient =
+          response.status === 503 || response.status === 429;
+        if (isTransient && attempt < maxAttempts - 1) {
+          const baseDelay = retryDelaysMs[attempt] ?? 2_000;
+          const jitter = Math.floor(Math.random() * 400);
+          await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
+          continue;
+        }
+        // Move to fallback model on persistent transient error or 404 model unavailable
+        if (isTransient || response.status === 404) {
+          break;
+        }
+        break outer;
       }
+    }
+
+    if (!response || !response.ok) {
       console.warn(
-        `Gemini sentiment request failed (${errorMessage}); falling back to keyword tone.`,
+        `Gemini sentiment request failed (${lastErrorMessage}); falling back to keyword tone.`,
       );
       await saveAiLog({
         feature: "sentiment",
-        model: config.geminiModel,
+        model: activeModel,
         status: "error",
         latencyMs: Date.now() - startedAt,
         inputPreview,
         outputPreview: "",
-        errorMessage,
+        errorMessage: lastErrorMessage,
       });
       return resultMap;
     }
@@ -148,7 +167,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
     if (!rawText) {
       await saveAiLog({
         feature: "sentiment",
-        model: config.geminiModel,
+        model: activeModel,
         status: "error",
         latencyMs: Date.now() - startedAt,
         inputTokens: body.usageMetadata?.promptTokenCount ?? null,
@@ -192,7 +211,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
       );
       await saveAiLog({
         feature: "sentiment",
-        model: config.geminiModel,
+        model: activeModel,
         status: "error",
         latencyMs: Date.now() - startedAt,
         inputTokens: body.usageMetadata?.promptTokenCount ?? null,
@@ -207,7 +226,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
     if (!Array.isArray(parsed?.results)) {
       await saveAiLog({
         feature: "sentiment",
-        model: config.geminiModel,
+        model: activeModel,
         status: "error",
         latencyMs: Date.now() - startedAt,
         inputTokens: body.usageMetadata?.promptTokenCount ?? null,
@@ -221,7 +240,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
 
     await saveAiLog({
       feature: "sentiment",
-      model: config.geminiModel,
+      model: activeModel,
       status: "ok",
       latencyMs: Date.now() - startedAt,
       inputTokens: body.usageMetadata?.promptTokenCount ?? null,
