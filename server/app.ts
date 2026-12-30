@@ -958,7 +958,7 @@ app.get("/api/subscriptions/alerts", async (request, response) => {
           <button type="submit" style="padding:12px 20px;background:#2f765d;color:#ffffff;border:0;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">Save watchlist alerts</button>
         </form>
         <p style="margin:18px 0 0;font-size:12px;color:#7a887f">
-          Signed in via your private email link for <strong>${subscriber.email}</strong> · <a href="${config.appBaseUrl}" style="color:#2f765d">Return to Marketbrief</a>
+          Signed in via your private email link for <strong>${subscriber.email.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch)}</strong> · <a href="${config.appBaseUrl}" style="color:#2f765d">Return to Marketbrief</a>
         </p>
       </div>
     </body></html>`);

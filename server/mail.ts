@@ -387,7 +387,7 @@ export async function sendDailyBriefingEmail(
           <div style="background:#182720;border-radius:12px 12px 0 0;padding:22px 24px;color:#edf4ef">
             <p style="margin:0 0 6px;color:#7fd0a9;font-size:11px;font-weight:700;letter-spacing:1.3px">MARKETBRIEF · ${escapeHtml(briefing.date)}</p>
             <h1 style="margin:0 0 6px;font-size:22px;color:#ffffff;letter-spacing:-0.4px">Today&apos;s top ${briefing.picks.length} research ideas</h1>
-            <p style="margin:0;color:#b8c8be;font-size:12px">Data as of ${escapeHtml(dataAsOfLabel)} · Rules-based U.S. equities screen</p>
+            <p style="margin:0;color:#b8c8be;font-size:12px">Data as of ${escapeHtml(dataAsOfLabel)} · Transparent AI-assisted U.S. equities screen</p>
           </div>
 
           <div style="background:#ffffff;border:1px solid #e6ebe5;border-top:0;padding:16px 20px;margin-bottom:14px;border-radius:0 0 12px 12px">

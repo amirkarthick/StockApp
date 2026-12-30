@@ -208,8 +208,12 @@ export function normalizeBriefingPicks(
     }
 
     // Rewrite reasons so spread always matches rounded displayed values
+    const toneLabel =
+      scoreBreakdown.toneMethod === "gemini"
+        ? "AI context-aware tone"
+        : "keyword tone";
     const reasons = [
-      `${uniqueArticles.length} unique matched headline${uniqueArticles.length === 1 ? "" : "s"}; keyword tone is ${pick.newsTone}${scoreBreakdown.positiveMatches.length > 0 ? ` (${scoreBreakdown.positiveMatches.slice(0, 3).join(", ")})` : ""}.`,
+      `${uniqueArticles.length} unique matched headline${uniqueArticles.length === 1 ? "" : "s"}; ${toneLabel} is ${pick.newsTone}${scoreBreakdown.positiveMatches.length > 0 ? ` (${scoreBreakdown.positiveMatches.slice(0, 3).join(", ")})` : ""}.`,
       `Latest quote shows a ${formatPercent(stockRounded)} daily move versus SPY at ${formatPercent(spyRounded)}.`,
       `Relative daily spread is ${formatSpread(relativeChangePercent)} versus SPY.`,
     ];

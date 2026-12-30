@@ -1561,8 +1561,8 @@ function Overview({
             <div>
               <strong>Every idea earns its place.</strong>
               <p>
-                We publish the exact weights, keyword lists, sources, and risks
-                behind every score.
+                We publish the exact weights, AI sentiment process, fallback
+                keyword lists, sources, and risks behind every score.
               </p>
               <button
                 className="inline-link"

@@ -24,7 +24,7 @@ export function MethodologyPage() {
     {
       number: "03",
       title: "Explain both sides",
-      body: "Every idea cites matched headlines, rounded relative spread versus SPY, and specific risk triggers such as negative keywords, trailing performance, or thin coverage.",
+      body: "Every idea cites matched headlines, rounded relative spread versus SPY, and specific risk triggers such as negative headline drivers, trailing performance, or thin coverage.",
       tag: "EXPLAIN",
     },
     {
