@@ -1043,8 +1043,8 @@ function Overview({
 
       <section className="section-heading">
         <div>
-          <div className="section-kicker">THE DAILY NOTE</div>
-          <h2>Today&apos;s top {picks.length || 10} research ideas</h2>
+          <div className="section-kicker">DAILY SCREEN</div>
+          <h2>Today&apos;s top {picks.length || 10} ranked signals</h2>
         </div>
         <span className="demo-badge">
           <span />
