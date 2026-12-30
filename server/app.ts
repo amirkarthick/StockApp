@@ -901,13 +901,14 @@ app.get("/api/subscriptions/verify", async (request, response) => {
     }
   }
 
+  const alertsUrl = `/api/subscriptions/alerts?token=${encodeURIComponent(subscriber.unsubscribe_token_hash)}`;
   const scheduleLabel = formatScheduleLabel(
     config.dailyCron,
     config.scheduleTimeZone,
   );
   const message = sentWelcomeBriefing
-    ? `You are subscribed to one weekday morning Marketbrief email (around 8:00 AM ET). We just sent the latest briefing to your inbox, and the web app refreshes ${scheduleLabel}. Unsubscribe anytime using the link in any email.`
-    : `You are subscribed to one weekday morning Marketbrief email (around 8:00 AM ET). The web app refreshes ${scheduleLabel}, and you can unsubscribe anytime using the link in any email.`;
+    ? `You are subscribed to one weekday morning Marketbrief email (around 8:00 AM ET). We just sent the latest briefing to your inbox, and the web app refreshes ${scheduleLabel}. Unsubscribe anytime using the link in any email.<br><br><a href="${alertsUrl}" style="display:inline-block;padding:10px 16px;background:#2f765d;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700">Set up your watchlist alerts →</a>`
+    : `You are subscribed to one weekday morning Marketbrief email (around 8:00 AM ET). The web app refreshes ${scheduleLabel}, and you can unsubscribe anytime using the link in any email.<br><br><a href="${alertsUrl}" style="display:inline-block;padding:10px 16px;background:#2f765d;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700">Set up your watchlist alerts →</a>`;
 
   response
     .type("html")
