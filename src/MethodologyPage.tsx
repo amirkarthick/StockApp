@@ -149,10 +149,10 @@ export function MethodologyPage() {
           </div>
         </div>
         <p className="method-ai-note">
-          Briefings always use Gemini first for a batched, context-aware
+          Briefings always use an AI Model first for a batched, context-aware
           sentiment pass to handle negation, framing, and new terms (like
           tariffs or guidance shifts), and fall back to the keyword lists above
-          only if Gemini is unavailable.
+          only if the AI Model is unavailable.
         </p>
       </section>
 
