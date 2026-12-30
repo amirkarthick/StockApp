@@ -6246,3 +6246,94 @@ h1 {
   border-color: #293830;
   color: #a9bdb1;
 }
+
+/* ── 1-Sentence Thesis, Sector ETF Spread & Analyst Consensus ─ */
+.stock-thesis {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #f6f9f6;
+  color: #3a4f43;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:root[data-theme="dark"] .stock-thesis {
+  background: #1a2520;
+  color: #cad8d0;
+}
+
+.sector-etf-spread {
+  display: inline-block;
+  margin-top: 2px;
+  color: #718178;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .sector-etf-spread {
+  color: #9cb0a4;
+}
+
+.consensus-bar {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  gap: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #edf1ed;
+}
+
+:root[data-theme="dark"] .consensus-bar {
+  background: #222f28;
+}
+
+.con-buy,
+.con-dot-buy {
+  background: #2f765d;
+}
+
+.con-hold,
+.con-dot-hold {
+  background: #c7a257;
+}
+
+.con-sell,
+.con-dot-sell {
+  background: #b85d4b;
+}
+
+.consensus-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: #5a6b61;
+  font-variant-numeric: tabular-nums;
+}
+
+.consensus-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.consensus-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.consensus-legend strong {
+  color: #1f3127;
+}
+
+:root[data-theme="dark"] .consensus-legend {
+  color: #a9b9af;
+}
+
+:root[data-theme="dark"] .consensus-legend strong {
+  color: #edf4ef;
+}

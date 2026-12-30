@@ -226,6 +226,7 @@ export function scoreCandidate(
     rank: 0,
     ticker,
     sector: getCompanySector(ticker),
+    ...(aiSentiment?.thesis ? { thesis: aiSentiment.thesis } : {}),
     price: quote.price,
     previousClose: quote.previousClose,
     priceAsOf: quote.asOf,

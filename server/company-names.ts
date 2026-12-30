@@ -96,6 +96,27 @@ export function getAllSectors(): string[] {
   return [...new Set(Object.values(companyMetadata).map((item) => item.sector))].sort();
 }
 
+const SECTOR_ETF_MAP: Record<string, string> = {
+  Technology: "XLK",
+  Semiconductors: "SMH",
+  Financials: "XLF",
+  Healthcare: "XLV",
+  Consumer: "XLY",
+  Energy: "XLE",
+  Industrials: "XLI",
+  Media: "XLC",
+};
+
+export function getSectorEtf(sector: string): string | undefined {
+  return Object.hasOwn(SECTOR_ETF_MAP, sector)
+    ? SECTOR_ETF_MAP[sector]
+    : undefined;
+}
+
+export function getAllSectorEtfs(): string[] {
+  return [...new Set(Object.values(SECTOR_ETF_MAP))];
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

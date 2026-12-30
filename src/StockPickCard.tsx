@@ -100,9 +100,16 @@ export function StockPickCard({
             >
               {formatPercent(pick.changePercent)} · {formatSpread(pick.relativeChangePercent)} vs SPY
             </span>
+            {pick.sectorEtf && pick.relativeToSectorPercent !== undefined && (
+              <span className="sector-etf-spread">
+                {formatSpread(pick.relativeToSectorPercent)} vs {pick.sectorEtf}
+              </span>
+            )}
           </div>
         </div>
       </div>
+
+      {pick.thesis && <p className="stock-thesis">{pick.thesis}</p>}
 
       <div className="stock-score">
         <div>

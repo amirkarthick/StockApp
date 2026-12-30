@@ -36,6 +36,10 @@ export interface StockPick {
   rank: number;
   ticker: string;
   sector?: string;
+  sectorEtf?: string;
+  sectorEtfChangePercent?: number;
+  relativeToSectorPercent?: number;
+  thesis?: string;
   price: number;
   previousClose?: number;
   priceAsOf: string;
@@ -97,6 +101,15 @@ export interface UpcomingEarnings {
   epsEstimate: number | null;
 }
 
+export interface AnalystConsensus {
+  period: string;
+  strongBuy: number;
+  buy: number;
+  hold: number;
+  sell: number;
+  strongSell: number;
+}
+
 export interface StockResearchMetrics {
   symbol: string;
   fetchedAt: string;
@@ -126,4 +139,5 @@ export interface StockResearchMetrics {
   return52w: number | null;
   earningsHistory: EarningsQuarter[];
   nextEarnings: UpcomingEarnings | null;
+  analystConsensus?: AnalystConsensus | null;
 }

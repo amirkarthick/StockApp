@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import type {
+  AnalystConsensus,
   Benchmark,
   EarningsQuarter,
   MarketNews,
@@ -198,6 +199,15 @@ export async function getRecentCloses(
   }
 }
 
+interface RawRecommendationItem {
+  period?: string;
+  strongBuy?: number;
+  buy?: number;
+  hold?: number;
+  sell?: number;
+  strongSell?: number;
+}
+
 export async function getStockResearchMetrics(
   symbol: string,
 ): Promise<StockResearchMetrics> {
@@ -213,20 +223,29 @@ export async function getStockResearchMetrics(
     .toISOString()
     .slice(0, 10);
 
-  const [metricResult, earningsResult, calendarResult, quoteResult, candleResult] =
-    await Promise.allSettled([
-      request<RawMetricResponse>(
-        `/stock/metric?symbol=${encodeURIComponent(normalized)}&metric=all`,
-      ),
-      request<RawEarningsItem[]>(
-        `/stock/earnings?symbol=${encodeURIComponent(normalized)}&limit=4`,
-      ),
-      request<RawCalendarResponse>(
-        `/calendar/earnings?symbol=${encodeURIComponent(normalized)}&from=${fromDate}&to=${toDate}`,
-      ),
-      getQuote(normalized),
-      getRecentCloses(normalized, 30),
-    ]);
+  const [
+    metricResult,
+    earningsResult,
+    calendarResult,
+    quoteResult,
+    candleResult,
+    recResult,
+  ] = await Promise.allSettled([
+    request<RawMetricResponse>(
+      `/stock/metric?symbol=${encodeURIComponent(normalized)}&metric=all`,
+    ),
+    request<RawEarningsItem[]>(
+      `/stock/earnings?symbol=${encodeURIComponent(normalized)}&limit=4`,
+    ),
+    request<RawCalendarResponse>(
+      `/calendar/earnings?symbol=${encodeURIComponent(normalized)}&from=${fromDate}&to=${toDate}`,
+    ),
+    getQuote(normalized),
+    getRecentCloses(normalized, 30),
+    request<RawRecommendationItem[]>(
+      `/stock/recommendation?symbol=${encodeURIComponent(normalized)}`,
+    ),
+  ]);
 
   const m =
     metricResult.status === "fulfilled" && metricResult.value?.metric
@@ -277,6 +296,23 @@ export async function getStockResearchMetrics(
   const sparkline =
     candleResult.status === "fulfilled" ? candleResult.value : [];
 
+  let analystConsensus: AnalystConsensus | null = null;
+  if (
+    recResult.status === "fulfilled" &&
+    Array.isArray(recResult.value) &&
+    recResult.value[0]
+  ) {
+    const latestRec = recResult.value[0];
+    analystConsensus = {
+      period: typeof latestRec.period === "string" ? latestRec.period : "",
+      strongBuy: asNumber(latestRec.strongBuy) ?? 0,
+      buy: asNumber(latestRec.buy) ?? 0,
+      hold: asNumber(latestRec.hold) ?? 0,
+      sell: asNumber(latestRec.sell) ?? 0,
+      strongSell: asNumber(latestRec.strongSell) ?? 0,
+    };
+  }
+
   const data: StockResearchMetrics = {
     symbol: normalized,
     fetchedAt: new Date().toISOString(),
@@ -306,6 +342,7 @@ export async function getStockResearchMetrics(
     return52w: asNumber(m["52WeekPriceReturnDaily"]),
     earningsHistory,
     nextEarnings,
+    analystConsensus,
   };
 
   researchCache.set(normalized, {

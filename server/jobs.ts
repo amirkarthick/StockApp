@@ -8,8 +8,18 @@ import {
 } from "./db.js";
 import { analyzeHeadlineSentimentsWithGemini } from "./ai-sentiment.js";
 import { getArticleKey, scoreAllCandidates } from "./analysis.js";
-import { articleMatchesTicker } from "./company-names.js";
-import { MAX_CANDIDATE_POOL, MAX_NEWS_AGE_HOURS, MAX_SHORTLIST_SIZE } from "./methodology.js";
+import {
+  articleMatchesTicker,
+  getAllSectorEtfs,
+  getCompanySector,
+  getSectorEtf,
+} from "./company-names.js";
+import {
+  computeRoundedSpread,
+  MAX_CANDIDATE_POOL,
+  MAX_NEWS_AGE_HOURS,
+  MAX_SHORTLIST_SIZE,
+} from "./methodology.js";
 import {
   getCompanyNews,
   getBenchmark,
@@ -177,16 +187,45 @@ async function buildBriefing(): Promise<DailyBriefing> {
     spyChange,
     aiSentiments,
   );
-  const candleResults = await mapConcurrent(rawPicks, 5, (pick) =>
-    getRecentCloses(pick.ticker, 14),
-  );
+  const sectorEtfSymbols = getAllSectorEtfs();
+  const [sectorEtfResults, candleResults] = await Promise.all([
+    mapConcurrent(sectorEtfSymbols, 4, (symbol) => getQuote(symbol)),
+    mapConcurrent(rawPicks, 5, (pick) => getRecentCloses(pick.ticker, 14)),
+  ]);
+  const sectorEtfChanges = new Map<string, number>();
+  sectorEtfResults.forEach((result, index) => {
+    const etfSymbol = sectorEtfSymbols[index];
+    if (etfSymbol && result.status === "fulfilled") {
+      sectorEtfChanges.set(etfSymbol, result.value.changePercent);
+    }
+  });
+
   const picks = rawPicks.map((pick, index) => {
     const res = candleResults[index];
     const sparkline =
       res?.status === "fulfilled" && res.value.length >= 2
         ? res.value
         : undefined;
-    return sparkline ? { ...pick, sparkline } : pick;
+    const sector = pick.sector ?? getCompanySector(pick.ticker);
+    const sectorEtf = getSectorEtf(sector);
+    const sectorEtfChange = sectorEtf
+      ? sectorEtfChanges.get(sectorEtf)
+      : undefined;
+    const relativeToSectorPercent =
+      sectorEtfChange !== undefined
+        ? computeRoundedSpread(pick.changePercent, sectorEtfChange)
+        : undefined;
+    return {
+      ...pick,
+      ...(sparkline ? { sparkline } : {}),
+      ...(sectorEtf && sectorEtfChange !== undefined
+        ? {
+            sectorEtf,
+            sectorEtfChangePercent: sectorEtfChange,
+            relativeToSectorPercent,
+          }
+        : {}),
+    };
   });
   if (picks.length === 0) {
     warnings.push(

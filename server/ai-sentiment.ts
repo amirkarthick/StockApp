@@ -6,6 +6,7 @@ export interface AiHeadlineSentiment {
   ticker: string;
   sentimentScore: number; // 10..90 (50 neutral)
   tone: StockPick["newsTone"];
+  thesis: string | null;
   positiveDrivers: string[];
   riskDrivers: string[];
   keyRiskHeadline: string | null;
@@ -51,10 +52,11 @@ export async function analyzeHeadlineSentimentsWithGemini(
     "For each ticker, evaluate its recent headlines and summaries together using real reading comprehension.",
     "Correctly handle negation (e.g. 'no growth expected' is negative), analyst framing, tariffs, legal risk, guidance cuts/raises, and synonyms.",
     "Return ONLY valid JSON matching this exact structure:",
-    '{"results":[{"ticker":"AAPL","sentimentScore":65,"tone":"positive","positiveDrivers":["strong demand"],"riskDrivers":["tariff concerns"],"keyRiskHeadline":"exact headline or null"}]}',
+    '{"results":[{"ticker":"AAPL","sentimentScore":65,"tone":"positive","thesis":"One concise sentence summarizing what is driving the stock today.","positiveDrivers":["strong demand"],"riskDrivers":["tariff concerns"],"keyRiskHeadline":"exact headline or null"}]}',
     "Rules:",
     "- sentimentScore must be an integer from 10 (strongly negative) to 90 (strongly positive), with 50 neutral.",
     "- tone must be one of: positive, mixed, negative, neutral.",
+    "- thesis: 1 crisp sentence (max 160 chars) grounded strictly in the provided headlines explaining what is driving the stock today. No buy/sell advice.",
     "- positiveDrivers and riskDrivers: up to 4 short factual phrases grounded ONLY in the given text.",
     "- keyRiskHeadline: copy the single most concerning headline verbatim, or null if none.",
   ].join("\n");
@@ -112,6 +114,7 @@ export async function analyzeHeadlineSentimentsWithGemini(
         ticker?: unknown;
         sentimentScore?: unknown;
         tone?: unknown;
+        thesis?: unknown;
         positiveDrivers?: unknown;
         riskDrivers?: unknown;
         keyRiskHeadline?: unknown;
@@ -141,6 +144,10 @@ export async function analyzeHeadlineSentimentsWithGemini(
         ticker,
         sentimentScore,
         tone,
+        thesis:
+          typeof item.thesis === "string" && item.thesis.trim().length > 0
+            ? item.thesis.trim().slice(0, 180)
+            : null,
         positiveDrivers: cleanStringList(item.positiveDrivers),
         riskDrivers: cleanStringList(item.riskDrivers),
         keyRiskHeadline:

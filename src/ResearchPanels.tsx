@@ -202,6 +202,49 @@ export function ResearchMetricsPanel({
           </p>
         )}
       </section>
+
+      {metrics.analystConsensus && (() => {
+        const c = metrics.analystConsensus;
+        const buyTotal = c.strongBuy + c.buy;
+        const sellTotal = c.sell + c.strongSell;
+        const total = buyTotal + c.hold + sellTotal;
+        if (total === 0) return null;
+        const buyPct = Math.round((buyTotal / total) * 100);
+        const holdPct = Math.round((c.hold / total) * 100);
+        const sellPct = Math.max(0, 100 - buyPct - holdPct);
+        return (
+          <section className="drawer-section">
+            <div className="drawer-section-head">
+              <h3>Analyst consensus</h3>
+              <span className="drawer-muted">
+                {total} analysts{c.period ? ` · ${c.period.slice(0, 7)}` : ""}
+              </span>
+            </div>
+            <div className="consensus-bar" role="img" aria-label={`Buy ${buyTotal}, Hold ${c.hold}, Sell ${sellTotal}`}>
+              {buyPct > 0 && (
+                <span className="con-buy" style={{ width: `${buyPct}%` }} />
+              )}
+              {holdPct > 0 && (
+                <span className="con-hold" style={{ width: `${holdPct}%` }} />
+              )}
+              {sellPct > 0 && (
+                <span className="con-sell" style={{ width: `${sellPct}%` }} />
+              )}
+            </div>
+            <div className="consensus-legend">
+              <span>
+                <i className="con-dot-buy" /> Buy <strong>{buyTotal}</strong> ({buyPct}%)
+              </span>
+              <span>
+                <i className="con-dot-hold" /> Hold <strong>{c.hold}</strong> ({holdPct}%)
+              </span>
+              <span>
+                <i className="con-dot-sell" /> Sell <strong>{sellTotal}</strong> ({sellPct}%)
+              </span>
+            </div>
+          </section>
+        );
+      })()}
     </>
   );
 }

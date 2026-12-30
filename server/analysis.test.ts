@@ -245,6 +245,7 @@ test("uses context-aware AI sentiment when provided (e.g. handles negation)", ()
     ticker: "ABC",
     sentimentScore: 28,
     tone: "negative",
+    thesis: "Analysts expect no growth amid tariff headwinds.",
     positiveDrivers: [],
     riskDrivers: ["no growth forecast", "tariff headwinds"],
     keyRiskHeadline: "Analysts see no growth for ABC amid tariff headwinds",
