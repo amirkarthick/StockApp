@@ -112,7 +112,7 @@ export const SCORING_FACTORS: ScoringFactor[] = [
     formula: "clamp(50 + ((pos − neg) / (pos + neg + 2)) × 40, 10, 90)",
     range: "10–90 (50 neutral)",
     description:
-      "Smoothed keyword balance across matched recent headlines and summaries. The +2 denominator prevents single-keyword spikes.",
+      "Primary: AI Model reads matched headlines and summaries in context (10–90). Fallback if unavailable: smoothed keyword balance formula above (+2 denominator prevents single-keyword spikes).",
   },
   {
     id: "market",

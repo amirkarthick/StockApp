@@ -126,6 +126,13 @@ export function MethodologyPage() {
           </table>
         </div>
 
+        <p className="method-ai-note">
+          Briefings always use an AI Model first for a batched, context-aware
+          sentiment pass to handle negation, framing, and new terms (like
+          tariffs or guidance shifts), and fall back to the keyword lists below
+          only if the AI Model is unavailable.
+        </p>
+
         <div className="keyword-lists-grid">
           <div>
             <h3>Positive headline terms ({POSITIVE_TERMS.length})</h3>
@@ -148,12 +155,6 @@ export function MethodologyPage() {
             </div>
           </div>
         </div>
-        <p className="method-ai-note">
-          Briefings always use an AI Model first for a batched, context-aware
-          sentiment pass to handle negation, framing, and new terms (like
-          tariffs or guidance shifts), and fall back to the keyword lists above
-          only if the AI Model is unavailable.
-        </p>
       </section>
 
       <section className="method-disclosure">
