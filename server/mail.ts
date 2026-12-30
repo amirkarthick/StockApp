@@ -174,11 +174,105 @@ export async function sendDailyBriefingEmail(
   email: string,
   briefing: DailyBriefing,
   unsubscribeToken: string,
+  watchedTickers: string[] = [],
 ): Promise<void> {
   const unsubscribeUrl = `${config.appBaseUrl}/api/subscriptions/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
+  const alertsUrl = `${config.appBaseUrl}/api/subscriptions/alerts?token=${encodeURIComponent(unsubscribeToken)}`;
   const spyChange = briefing.benchmarks.find(
     (item) => item.symbol === "SPY",
   )?.changePercent;
+
+  const watchedSet = new Set(
+    watchedTickers.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean),
+  );
+  const watchlistMatches: Array<{
+    ticker: string;
+    label: string;
+    score: number;
+    price: number | null;
+    changePercent: number;
+    tone: string;
+    detail: string;
+  }> = [];
+
+  for (const symbol of watchedSet) {
+    const pick = briefing.picks.find((item) => item.ticker === symbol);
+    if (pick) {
+      watchlistMatches.push({
+        ticker: symbol,
+        label: `Shortlisted #${pick.rank}`,
+        score: pick.score,
+        price: pick.price,
+        changePercent: pick.changePercent,
+        tone: "positive",
+        detail: pick.thesis ?? pick.reasons[0] ?? `Score ${pick.score}/100`,
+      });
+      continue;
+    }
+    const candidate = briefing.candidates?.find((item) => item.ticker === symbol);
+    if (candidate) {
+      const sharpMove = Math.abs(candidate.changePercent) >= 3;
+      watchlistMatches.push({
+        ticker: symbol,
+        label: sharpMove ? "Notable move" : "Screened",
+        score: candidate.score,
+        price: null,
+        changePercent: candidate.changePercent,
+        tone: sharpMove ? "warn" : "neutral",
+        detail: `${candidate.articleCount} recent headline${candidate.articleCount === 1 ? "" : "s"} · below #10 cutoff`,
+      });
+    }
+  }
+
+  const watchlistSectionHtml =
+    watchlistMatches.length > 0
+      ? `
+          <div style="background:#fffdf7;border:1px solid #e6dcc0;border-left:4px solid #b88a2e;border-radius:10px;padding:14px 16px;margin-bottom:14px">
+            <div style="font-size:10px;font-weight:700;color:#8a641b;letter-spacing:1px;text-transform:uppercase;margin-bottom:8px">Your watchlist alerts (${watchlistMatches.length})</div>
+            ${watchlistMatches
+              .map((item) => {
+                const badgeBg =
+                  item.tone === "positive"
+                    ? "#eaf4ee"
+                    : item.tone === "warn"
+                      ? "#f9eeeb"
+                      : "#eef1ef";
+                const badgeColor =
+                  item.tone === "positive"
+                    ? "#286b4e"
+                    : item.tone === "warn"
+                      ? "#a64f3e"
+                      : "#4c5c52";
+                const moveColor = item.changePercent >= 0 ? "#286b4e" : "#a64f3e";
+                return `
+                  <div style="padding:7px 0;border-top:1px solid #efe7cf;font-size:12px;color:#2c3a32">
+                    <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
+                      <tr>
+                        <td>
+                          <strong>${escapeHtml(item.ticker)}</strong>
+                          <span style="display:inline-block;margin-left:6px;padding:2px 6px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:10px;font-weight:700">${escapeHtml(item.label)}</span>
+                        </td>
+                        <td style="text-align:right;white-space:nowrap;font-weight:700;color:${moveColor}">
+                          ${item.price !== null ? `$${item.price.toFixed(2)} · ` : ""}${formatPct(item.changePercent)} · ${item.score}/100
+                        </td>
+                      </tr>
+                    </table>
+                    <div style="margin-top:3px;color:#5c685f;font-size:11px;line-height:1.45">${escapeHtml(item.detail)}</div>
+                  </div>`;
+              })
+              .join("")}
+          </div>`
+      : "";
+
+  const watchlistSectionText =
+    watchlistMatches.length > 0
+      ? `YOUR WATCHLIST ALERTS:\n${watchlistMatches
+          .map(
+            (item) =>
+              `- ${item.ticker} [${item.label}] ${formatPct(item.changePercent)} (score ${item.score}/100) — ${item.detail}`,
+          )
+          .join("\n")}`
+      : "";
 
   const benchmarkCells = briefing.benchmarks
     .slice(0, 4)
@@ -264,7 +358,11 @@ export async function sendDailyBriefingEmail(
       return `${pick.rank}. ${pick.ticker}${companyLabel} ($${pick.price.toFixed(2)}, ${formatPct(pick.changePercent)}) — score ${pick.score}/100\n${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`;
     })
     .join("\n\n");
-  const subject = `Marketbrief: ${briefing.picks.length} stock research ideas · ${briefing.date}`;
+  const alertSuffix =
+    watchlistMatches.length > 0
+      ? ` (${watchlistMatches.length} watchlist alert${watchlistMatches.length === 1 ? "" : "s"})`
+      : "";
+  const subject = `Marketbrief: ${briefing.picks.length} stock research ideas${alertSuffix} · ${briefing.date}`;
   const dataAsOfLabel = formatEtDateTime(briefing.dataAsOf);
 
   await sendEmail({
@@ -277,8 +375,10 @@ export async function sendDailyBriefingEmail(
     text: [
       `Marketbrief — ${briefing.date} (Data as of ${dataAsOfLabel})`,
       briefing.marketSummary,
+      ...(watchlistSectionText ? [watchlistSectionText] : []),
       plainPicks || "No stocks met the evidence threshold today.",
       `Open full briefing: ${config.appBaseUrl}`,
+      `Manage watchlist alerts: ${alertsUrl}`,
       `Informational research only; not investment advice. Unsubscribe: ${unsubscribeUrl}`,
     ].join("\n\n"),
     html: `
@@ -297,6 +397,8 @@ export async function sendDailyBriefingEmail(
             </table>
           </div>
 
+          ${watchlistSectionHtml}
+
           ${renderedPicks || '<div style="background:#ffffff;border:1px solid #e6ebe5;border-radius:10px;padding:20px;font-size:13px;color:#5d6c63">No stocks met today&apos;s evidence threshold. We did not force a top-10 list.</div>'}
 
           <div style="text-align:center;margin:20px 0 18px">
@@ -305,7 +407,7 @@ export async function sendDailyBriefingEmail(
 
           <div style="padding:14px 16px;border-top:1px solid #dde3dd;font-size:11px;line-height:1.6;color:#7d8a81;text-align:center">
             <p style="margin:0 0 6px">Marketbrief provides general research information — not individualized financial advice or a promise of returns.</p>
-            <p style="margin:0"><a href="${escapeHtml(config.appBaseUrl)}/methodology" style="color:#2f765d;text-decoration:none">Methodology</a> · <a href="${escapeHtml(unsubscribeUrl)}" style="color:#7d8a81;text-decoration:underline">Unsubscribe</a></p>
+            <p style="margin:0"><a href="${escapeHtml(alertsUrl)}" style="color:#2f765d;text-decoration:none">Watchlist alerts</a> · <a href="${escapeHtml(config.appBaseUrl)}/methodology" style="color:#2f765d;text-decoration:none">Methodology</a> · <a href="${escapeHtml(unsubscribeUrl)}" style="color:#7d8a81;text-decoration:underline">Unsubscribe</a></p>
           </div>
         </div>
       </div>`,

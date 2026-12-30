@@ -41,9 +41,14 @@ async function ensureSchema(): Promise<void> {
           verification_token_hash TEXT,
           verification_expires_at TEXT,
           unsubscribe_token_hash TEXT NOT NULL,
+          watched_tickers TEXT NOT NULL DEFAULT '[]',
           created_at TEXT NOT NULL,
           verified_at TEXT
         )
+      `,
+      tx`
+        ALTER TABLE subscribers
+        ADD COLUMN IF NOT EXISTS watched_tickers TEXT NOT NULL DEFAULT '[]'
       `,
       tx`
         CREATE TABLE IF NOT EXISTS deliveries (
@@ -305,23 +310,91 @@ export async function deactivateSubscriber(tokenHash: string): Promise<boolean> 
   return rows.length === 1;
 }
 
+function parseWatchedTickers(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return [
+      ...new Set(
+        parsed
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim().toUpperCase())
+          .filter((item) => /^[A-Z.]{1,10}$/.test(item)),
+      ),
+    ].slice(0, 15);
+  } catch {
+    return [];
+  }
+}
+
 export async function getActiveSubscribers(): Promise<
   Array<{
     id: number;
     email: string;
     unsubscribe_token_hash: string;
+    watchedTickers: string[];
   }>
 > {
   await ensureSchema();
   const rows = await sql`
-    SELECT id, email, unsubscribe_token_hash
+    SELECT id, email, unsubscribe_token_hash, watched_tickers
     FROM subscribers WHERE active = 1 ORDER BY id
   `;
   return rows.map((row) => ({
     id: Number(row.id),
     email: String(row.email),
     unsubscribe_token_hash: String(row.unsubscribe_token_hash),
+    watchedTickers: parseWatchedTickers(row.watched_tickers),
   }));
+}
+
+export async function getSubscriberByUnsubscribeToken(
+  tokenHash: string,
+): Promise<
+  | {
+      id: number;
+      email: string;
+      active: number;
+      watchedTickers: string[];
+    }
+  | undefined
+> {
+  await ensureSchema();
+  const rows = await sql`
+    SELECT id, email, active, watched_tickers
+    FROM subscribers WHERE unsubscribe_token_hash = ${tokenHash} LIMIT 1
+  `;
+  const row = rows[0];
+  return row
+    ? {
+        id: Number(row.id),
+        email: String(row.email),
+        active: Number(row.active),
+        watchedTickers: parseWatchedTickers(row.watched_tickers),
+      }
+    : undefined;
+}
+
+export async function updateSubscriberWatchlist(
+  tokenHash: string,
+  tickers: string[],
+): Promise<boolean> {
+  await ensureSchema();
+  const normalized = [
+    ...new Set(
+      tickers
+        .map((ticker) => ticker.trim().toUpperCase())
+        .filter((ticker) => /^[A-Z.]{1,10}$/.test(ticker)),
+    ),
+  ].slice(0, 15);
+  const rows = await sql`
+    UPDATE subscribers
+    SET watched_tickers = ${JSON.stringify(normalized)}
+    WHERE unsubscribe_token_hash = ${tokenHash}
+    RETURNING id
+  `;
+  return rows.length === 1;
 }
 
 export interface AdminSubscriberRow {

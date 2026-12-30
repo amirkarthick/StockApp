@@ -112,9 +112,31 @@ export async function getActiveSubscribers(): Promise<
     id: number;
     email: string;
     unsubscribe_token_hash: string;
+    watchedTickers: string[];
   }>
 > {
   return (await getAdapter()).getActiveSubscribers();
+}
+
+export async function getSubscriberByUnsubscribeToken(
+  tokenHash: string,
+): Promise<
+  | {
+      id: number;
+      email: string;
+      active: number;
+      watchedTickers: string[];
+    }
+  | undefined
+> {
+  return (await getAdapter()).getSubscriberByUnsubscribeToken(tokenHash);
+}
+
+export async function updateSubscriberWatchlist(
+  tokenHash: string,
+  tickers: string[],
+): Promise<boolean> {
+  return (await getAdapter()).updateSubscriberWatchlist(tokenHash, tickers);
 }
 
 export type { AdminSubscriberRow, BriefingRun, BriefingRunSlot } from "./db-sqlite.js";

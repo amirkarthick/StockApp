@@ -60,6 +60,24 @@ async function mapConcurrent<T, R>(
   return results;
 }
 
+async function runStagedBatches<T, R>(
+  values: T[],
+  batchSize: number,
+  concurrency: number,
+  delayMs: number,
+  worker: (value: T) => Promise<R>,
+): Promise<Array<PromiseSettledResult<R>>> {
+  const results: Array<PromiseSettledResult<R>> = [];
+  for (let start = 0; start < values.length; start += batchSize) {
+    const batch = values.slice(start, start + batchSize);
+    const batchResults = await mapConcurrent(batch, concurrency, worker);
+    results.push(...batchResults);
+    if (start + batchSize < values.length && delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return results;
+}
 function localDate(timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -106,9 +124,11 @@ async function buildBriefing(): Promise<DailyBriefing> {
     warnings.push(`General market-news feed unavailable: ${message}`);
   }
 
-  const companyNewsResults = await mapConcurrent(
+  const companyNewsResults = await runStagedBatches(
     config.stockUniverse,
+    20,
     3,
+    350,
     (symbol) => getCompanyNews(symbol, fromDate, toDate),
   );
   const companyNewsFailures: string[] = [];
@@ -270,6 +290,7 @@ async function deliverBriefing(briefing: DailyBriefing): Promise<{
         subscriber.email,
         briefing,
         subscriber.unsubscribe_token_hash,
+        subscriber.watchedTickers,
       );
       await finishDelivery(briefingId, subscriber.id);
       sent += 1;

@@ -18,10 +18,12 @@ import {
   getBriefingsSince,
   getLatestBriefing,
   getRecentBriefings,
+  getSubscriberByUnsubscribeToken,
   listAllSubscribers,
   listBriefingDates,
   savePendingSubscriber,
   setSubscriberActive,
+  updateSubscriberWatchlist,
 } from "./db.js";
 import { getAllUniverseTickers, getCompanySector } from "./company-names.js";
 import {
@@ -910,6 +912,106 @@ app.get("/api/subscriptions/verify", async (request, response) => {
   response
     .type("html")
     .send(htmlPage("Subscription confirmed", message));
+});
+
+app.get("/api/subscriptions/alerts", async (request, response) => {
+  const token =
+    typeof request.query.token === "string" ? request.query.token : "";
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    response
+      .status(400)
+      .type("html")
+      .send(htmlPage("Invalid link", "This watchlist alerts link is invalid."));
+    return;
+  }
+  const subscriber = await getSubscriberByUnsubscribeToken(token);
+  if (!subscriber) {
+    response
+      .status(404)
+      .type("html")
+      .send(htmlPage("Link not found", "We could not find a subscriber matching this link."));
+    return;
+  }
+  if (request.accepts(["html", "json"]) === "json") {
+    response.json({
+      email: subscriber.email,
+      watchedTickers: subscriber.watchedTickers,
+    });
+    return;
+  }
+  const value = subscriber.watchedTickers.join(", ");
+  response.type("html").send(`<!doctype html>
+    <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    <title>Watchlist Alerts · Marketbrief</title>
+    <body style="font:15px -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:#f4f6f3;color:#1b2824;margin:0;padding:32px 16px">
+      <div style="max-width:520px;margin:6vh auto;background:#ffffff;border:1px solid #e6ebe5;border-radius:12px;padding:28px">
+        <p style="margin:0 0 8px;color:#2f765d;font-size:11px;font-weight:700;letter-spacing:1.2px">MARKETBRIEF</p>
+        <h1 style="margin:0 0 8px;font-size:22px;letter-spacing:-0.4px">Smart watchlist email alerts</h1>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#526359">
+          Choose up to 15 U.S. stock tickers to highlight at the top of your morning briefing whenever they make the shortlist, show up in the screen, or move ±3% or more.
+        </p>
+        <form method="post" action="/api/subscriptions/alerts">
+          <input type="hidden" name="token" value="${token}">
+          <label for="tickers" style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:#2c3e34">Watched tickers (comma-separated)</label>
+          <input id="tickers" name="tickers" type="text" value="${value}" placeholder="e.g. AAPL, NVDA, MSFT, TSLA" style="width:100%;box-sizing:border-box;padding:12px;border:1px solid #cdd6cf;border-radius:8px;font-size:16px;margin-bottom:14px">
+          <button type="submit" style="padding:12px 20px;background:#2f765d;color:#ffffff;border:0;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">Save watchlist alerts</button>
+        </form>
+        <p style="margin:18px 0 0;font-size:12px;color:#7a887f">
+          Signed in via your private email link for <strong>${subscriber.email}</strong> · <a href="${config.appBaseUrl}" style="color:#2f765d">Return to Marketbrief</a>
+        </p>
+      </div>
+    </body></html>`);
+});
+
+app.post("/api/subscriptions/alerts", async (request, response) => {
+  const token = typeof request.body?.token === "string" ? request.body.token : "";
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    response.status(400).json({ error: "Invalid link token." });
+    return;
+  }
+  const rawTickers: string[] = Array.isArray(request.body?.tickers)
+    ? request.body.tickers.filter((item: unknown): item is string => typeof item === "string")
+    : typeof request.body?.tickers === "string"
+      ? request.body.tickers.split(/[\s,;]+/)
+      : [];
+  const normalized = [
+    ...new Set(
+      rawTickers
+        .map((ticker) => ticker.trim().toUpperCase())
+        .filter((ticker) => /^[A-Z.]{1,10}$/.test(ticker)),
+    ),
+  ].slice(0, 15);
+
+  const updated = await updateSubscriberWatchlist(token, normalized);
+  if (!updated) {
+    if (request.accepts(["html", "json"]) === "json") {
+      response.status(404).json({ error: "Subscriber not found." });
+      return;
+    }
+    response
+      .status(404)
+      .type("html")
+      .send(htmlPage("Link not found", "We could not find a subscriber matching this link."));
+    return;
+  }
+
+  if (request.accepts(["html", "json"]) === "json") {
+    response.json({ watchedTickers: normalized });
+    return;
+  }
+
+  const summary =
+    normalized.length > 0
+      ? `Saved ${normalized.length} watched ticker${normalized.length === 1 ? "" : "s"}: <strong>${normalized.join(", ")}</strong>. Your next morning briefing will highlight them whenever they rank, appear in the screen, or move sharply.`
+      : "Your watchlist alerts are cleared. You will continue receiving the standard daily briefing.";
+  response
+    .type("html")
+    .send(
+      htmlPage(
+        "Watchlist alerts updated",
+        `${summary} <br><br><a href="/api/subscriptions/alerts?token=${encodeURIComponent(token)}">Edit watchlist alerts</a>`,
+      ),
+    );
 });
 
 app.get("/api/subscriptions/unsubscribe", (request, response) => {

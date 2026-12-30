@@ -2,7 +2,7 @@
 
 **Positioning:** *AI-powered investment research and intelligence platform — without the black box.*
 
-> Last synced with the live codebase: **Dec 30, 2026** (`60` liquid U.S. equities screened daily).
+> Last synced with the live codebase: **Dec 30, 2026** (`100` liquid U.S. equities screened daily).
 
 ---
 
@@ -56,9 +56,8 @@ score = round(tone * 0.50 + market * 0.35 + coverage * 0.15)
 - [x] **Grounded Q&A** (`Marketbrief AI` floating widget + Research Drawer panel with full daily context & cached 1-year rolling rollup)
 - [x] **Side-by-side Compare mode** with shareable `/?compare=` links
 - [x] **Admin dashboard (`/admin`)** with `ADMIN_PASSWORD` HTTP-only session cookie
-- [x] Expanded coverage universe from `39` to **`60`** liquid U.S. stocks + lookup for **any** U.S. ticker
+- [x] Expanded coverage universe from `39` to **`100`** liquid U.S. stocks (with staged batching, caching, and 429 retry backoff) + lookup for **any** U.S. ticker
 - [x] **Official SEC EDGAR filings digest** (`8-K`, `10-Q` & `10-K` direct links & descriptions)
 - [x] **Public hero copy refresh** (*"without the black box"* + trust strip)
+- [x] **Smart watchlist email alerts** (subscriber-token `/api/subscriptions/alerts` preferences + highlighted alert card in morning digest)
 - [ ] **Primary-inbox email upgrade** (Gmail SMTP or authenticated custom domain in Brevo)
-- [ ] **Smart watchlist email alerts**
-- [ ] Expand screened universe further (`100–500` liquid U.S. stocks) with caching

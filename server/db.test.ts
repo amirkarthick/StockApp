@@ -74,6 +74,19 @@ test("persists briefings and subscription delivery state", async () => {
     await database.addActiveSubscriber("friend@example.com", "friend-unsub"),
     true,
   );
+  // Verify smart watchlist email alert preferences
+  assert.equal(
+    await database.updateSubscriberWatchlist("friend-unsub", ["aapl", "NVDA", "aapl"]),
+    true,
+  );
+  const friendByToken =
+    await database.getSubscriberByUnsubscribeToken("friend-unsub");
+  assert.deepEqual(friendByToken?.watchedTickers, ["AAPL", "NVDA"]);
+  const activeWithAlerts = await database.getActiveSubscribers();
+  assert.deepEqual(
+    activeWithAlerts.find((s) => s.email === "friend@example.com")?.watchedTickers,
+    ["AAPL", "NVDA"],
+  );
   const allSubs = await database.listAllSubscribers();
   assert.equal(allSubs.length, 2);
   const friend = allSubs.find((s) => s.email === "friend@example.com");

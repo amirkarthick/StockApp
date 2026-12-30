@@ -28,7 +28,7 @@ interface RawQuote {
   t?: number;
 }
 
-async function request<T>(path: string): Promise<T> {
+async function request<T>(path: string, attempt = 0): Promise<T> {
   if (!config.finnhubApiKey) {
     throw new Error("Finnhub is not configured. Set FINNHUB_API_KEY in .env.");
   }
@@ -38,11 +38,23 @@ async function request<T>(path: string): Promise<T> {
     `${baseUrl}${path}${separator}token=${encodeURIComponent(config.finnhubApiKey)}`,
     { signal: AbortSignal.timeout(15_000) },
   );
+  if (response.status === 429 && attempt < 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    return request<T>(path, attempt + 1);
+  }
   if (!response.ok) {
     throw new Error(`Finnhub request failed with HTTP ${response.status}.`);
   }
   return (await response.json()) as T;
 }
+
+const COMPANY_NEWS_CACHE_TTL_MS = 20 * 60 * 1000;
+const QUOTE_CACHE_TTL_MS = 2 * 60 * 1000;
+const companyNewsCache = new Map<
+  string,
+  { expiresAt: number; data: MarketNews[] }
+>();
+const quoteCache = new Map<string, { expiresAt: number; data: MarketQuote }>();
 
 export async function getMarketNews(): Promise<MarketNews[]> {
   const raw = await request<RawNews[]>("/news?category=general");
@@ -75,6 +87,12 @@ export async function getCompanyNews(
   from: string,
   to: string,
 ): Promise<MarketNews[]> {
+  const cacheKey = `${symbol}:${from}:${to}`;
+  const cached = companyNewsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
   const params = new URLSearchParams({ symbol, from, to });
   const raw = await request<RawNews[]>(
     `/company-news?${params.toString()}`,
@@ -83,7 +101,7 @@ export async function getCompanyNews(
     throw new Error(`Finnhub returned an invalid company-news response for ${symbol}.`);
   }
 
-  return raw
+  const mapped = raw
     .filter(
       (item) =>
         typeof item.headline === "string" &&
@@ -106,9 +124,20 @@ export async function getCompanyNews(
         ]),
       ],
     }));
+
+  companyNewsCache.set(cacheKey, {
+    expiresAt: Date.now() + COMPANY_NEWS_CACHE_TTL_MS,
+    data: mapped,
+  });
+  return mapped;
 }
 
 export async function getQuote(symbol: string): Promise<MarketQuote> {
+  const cached = quoteCache.get(symbol);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
   const params = new URLSearchParams({ symbol });
   const raw = await request<RawQuote>(`/quote?${params.toString()}`);
   if (
@@ -121,13 +150,18 @@ export async function getQuote(symbol: string): Promise<MarketQuote> {
   ) {
     throw new Error(`Finnhub returned an incomplete quote for ${symbol}.`);
   }
-  return {
+  const quote: MarketQuote = {
     symbol,
     price: raw.c,
     changePercent: raw.dp,
     previousClose: raw.pc,
     asOf: new Date(raw.t * 1000).toISOString(),
   };
+  quoteCache.set(symbol, {
+    expiresAt: Date.now() + QUOTE_CACHE_TTL_MS,
+    data: quote,
+  });
+  return quote;
 }
 
 export async function getBenchmark(symbol: string): Promise<Benchmark> {

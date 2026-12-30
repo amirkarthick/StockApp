@@ -36,6 +36,7 @@ database.exec(`
     verification_token_hash TEXT,
     verification_expires_at TEXT,
     unsubscribe_token_hash TEXT NOT NULL,
+    watched_tickers TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     verified_at TEXT
   );
@@ -51,6 +52,34 @@ database.exec(`
     UNIQUE (briefing_id, subscriber_id)
   );
 `);
+
+// Safe migration for existing SQLite databases created before watched_tickers
+const subscriberColumns = database
+  .prepare("PRAGMA table_info(subscribers)")
+  .all() as Array<{ name: string }>;
+if (!subscriberColumns.some((col) => col.name === "watched_tickers")) {
+  database.exec(
+    `ALTER TABLE subscribers ADD COLUMN watched_tickers TEXT NOT NULL DEFAULT '[]'`,
+  );
+}
+
+function parseWatchedTickers(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return [
+      ...new Set(
+        parsed
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim().toUpperCase())
+          .filter((item) => /^[A-Z.]{1,10}$/.test(item)),
+      ),
+    ].slice(0, 15);
+  } catch {
+    return [];
+  }
+}
 
 export type BriefingRunSlot = "morning" | "midday" | "evening";
 
@@ -304,17 +333,80 @@ export async function getActiveSubscribers(): Promise<Array<{
   id: number;
   email: string;
   unsubscribe_token_hash: string;
+  watchedTickers: string[];
 }>> {
-  return database
+  const rows = database
     .prepare(
-      `SELECT id, email, unsubscribe_token_hash
+      `SELECT id, email, unsubscribe_token_hash, watched_tickers
        FROM subscribers WHERE active = 1 ORDER BY id`,
     )
     .all() as Array<{
     id: number;
     email: string;
     unsubscribe_token_hash: string;
+    watched_tickers: string | null;
   }>;
+  return rows.map((row) => ({
+    id: row.id,
+    email: row.email,
+    unsubscribe_token_hash: row.unsubscribe_token_hash,
+    watchedTickers: parseWatchedTickers(row.watched_tickers),
+  }));
+}
+
+export async function getSubscriberByUnsubscribeToken(
+  tokenHash: string,
+): Promise<
+  | {
+      id: number;
+      email: string;
+      active: number;
+      watchedTickers: string[];
+    }
+  | undefined
+> {
+  const row = database
+    .prepare(
+      `SELECT id, email, active, watched_tickers
+       FROM subscribers WHERE unsubscribe_token_hash = ? LIMIT 1`,
+    )
+    .get(tokenHash) as
+    | {
+        id: number;
+        email: string;
+        active: number;
+        watched_tickers: string | null;
+      }
+    | undefined;
+  return row
+    ? {
+        id: row.id,
+        email: row.email,
+        active: row.active,
+        watchedTickers: parseWatchedTickers(row.watched_tickers),
+      }
+    : undefined;
+}
+
+export async function updateSubscriberWatchlist(
+  tokenHash: string,
+  tickers: string[],
+): Promise<boolean> {
+  const normalized = [
+    ...new Set(
+      tickers
+        .map((ticker) => ticker.trim().toUpperCase())
+        .filter((ticker) => /^[A-Z.]{1,10}$/.test(ticker)),
+    ),
+  ].slice(0, 15);
+  const result = database
+    .prepare(
+      `UPDATE subscribers
+       SET watched_tickers = ?
+       WHERE unsubscribe_token_hash = ?`,
+    )
+    .run(JSON.stringify(normalized), tokenHash);
+  return result.changes === 1;
 }
 
 export interface AdminSubscriberRow {
