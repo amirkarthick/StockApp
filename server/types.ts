@@ -29,6 +29,7 @@ export interface ScoreBreakdown {
   positiveMatches: string[];
   negativeMatches: string[];
   articleCount: number;
+  toneMethod?: "gemini" | "keywords";
 }
 
 export interface StockPick {

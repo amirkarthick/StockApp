@@ -2,6 +2,7 @@ import {
   articleMatchesTicker,
   getCompanySector,
 } from "./company-names.js";
+import type { AiHeadlineSentiment } from "./ai-sentiment.js";
 import {
   computeRoundedSpread,
   computeSignalScore,
@@ -9,6 +10,7 @@ import {
   POSITIVE_TERMS,
   roundOneDecimal,
   SCORE_THRESHOLD,
+  SCORING_WEIGHTS,
 } from "./methodology.js";
 import type {
   CandidateSummary,
@@ -114,6 +116,7 @@ export function scoreCandidate(
   quote: MarketQuote,
   articles: MarketNews[],
   marketChangePercent = 0,
+  aiSentiment?: AiHeadlineSentiment,
 ): StockPick | null {
   if (
     articles.length === 0 ||
@@ -133,44 +136,64 @@ export function scoreCandidate(
     return null;
   }
 
-  const tone = classifyTone(relevantArticles);
+  const kwTone = classifyTone(relevantArticles);
   const stockRounded = roundOneDecimal(quote.changePercent);
   const spyRounded = roundOneDecimal(marketChangePercent);
   const relativeChangePercent = computeRoundedSpread(
     quote.changePercent,
     marketChangePercent,
   );
-  const { score, components } = computeSignalScore({
-    pos: tone.positiveCount,
-    neg: tone.negativeCount,
+  const baseScore = computeSignalScore({
+    pos: kwTone.positiveCount,
+    neg: kwTone.negativeCount,
     stockPct: quote.changePercent,
     spyPct: marketChangePercent,
     articleCount: relevantArticles.length,
   });
 
+  const usingAi = Boolean(aiSentiment);
+  const finalToneScore = aiSentiment
+    ? aiSentiment.sentimentScore
+    : baseScore.tone;
+  const finalToneLabel = aiSentiment ? aiSentiment.tone : kwTone.tone;
+  const score = Math.round(
+    finalToneScore * SCORING_WEIGHTS.tone +
+      baseScore.market * SCORING_WEIGHTS.market +
+      baseScore.coverage * SCORING_WEIGHTS.coverage,
+  );
+
+  const positiveMatches = aiSentiment?.positiveDrivers.length
+    ? aiSentiment.positiveDrivers
+    : kwTone.positiveMatches;
+  const negativeMatches = aiSentiment?.riskDrivers.length
+    ? aiSentiment.riskDrivers
+    : kwTone.negativeMatches;
+  const riskHeadline = aiSentiment?.keyRiskHeadline ?? kwTone.negativeHeadline;
+
   const scoreBreakdown: ScoreBreakdown = {
-    toneScore: components.tone,
-    marketScore: components.market,
-    coverageScore: components.coverage,
-    positiveMatches: tone.positiveMatches,
-    negativeMatches: tone.negativeMatches,
+    toneScore: Math.round(finalToneScore),
+    marketScore: baseScore.components.market,
+    coverageScore: baseScore.components.coverage,
+    positiveMatches,
+    negativeMatches,
     articleCount: relevantArticles.length,
+    toneMethod: usingAi ? "gemini" : "keywords",
   };
 
   const reasons = [
-    `${relevantArticles.length} directly matched recent headline${relevantArticles.length === 1 ? "" : "s"}; keyword tone is ${tone.tone}${tone.positiveMatches.length > 0 ? ` (${tone.positiveMatches.slice(0, 3).join(", ")})` : ""}.`,
+    `${relevantArticles.length} directly matched recent headline${relevantArticles.length === 1 ? "" : "s"}; ${usingAi ? "context-aware" : "keyword"} tone is ${finalToneLabel}${positiveMatches.length > 0 ? ` (${positiveMatches.slice(0, 3).join(", ")})` : ""}.`,
     `Latest quote shows a ${stockRounded >= 0 ? "+" : ""}${stockRounded.toFixed(1)}% daily move versus SPY at ${spyRounded >= 0 ? "+" : ""}${spyRounded.toFixed(1)}%.`,
     `Relative daily spread is ${relativeChangePercent >= 0 ? "+" : ""}${relativeChangePercent.toFixed(1)} pp versus SPY.`,
   ];
 
   const risks: string[] = [];
-  if (tone.negativeMatches.length > 0) {
-    const terms = tone.negativeMatches
+  if (negativeMatches.length > 0) {
+    const terms = negativeMatches
       .slice(0, 3)
       .map((term) => `"${term}"`)
       .join(", ");
-    const snippet = tone.negativeHeadline
-      ? ` — e.g., "${shortenHeadline(tone.negativeHeadline)}"`
+    const snippet = riskHeadline
+      ? ` — e.g., "${shortenHeadline(riskHeadline)}"`
       : "";
     risks.push(`Contrary headline signal (${terms})${snippet}.`);
   }
@@ -211,7 +234,7 @@ export function scoreCandidate(
     scoreBreakdown,
     changePercent: quote.changePercent,
     relativeChangePercent,
-    newsTone: tone.tone,
+    newsTone: finalToneLabel,
     reasons,
     risks,
     articles: [...relevantArticles]
@@ -250,6 +273,7 @@ export function scoreAllCandidates(
   }>,
   limit = 10,
   marketChangePercent = 0,
+  aiSentiments?: Map<string, AiHeadlineSentiment>,
 ): { picks: StockPick[]; summaries: CandidateSummary[] } {
   const scored = candidates
     .map((candidate) =>
@@ -258,6 +282,7 @@ export function scoreAllCandidates(
         candidate.quote,
         candidate.articles,
         marketChangePercent,
+        aiSentiments?.get(candidate.ticker),
       ),
     )
     .filter((pick): pick is StockPick => pick !== null)

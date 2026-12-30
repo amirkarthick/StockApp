@@ -148,6 +148,12 @@ export function MethodologyPage() {
             </div>
           </div>
         </div>
+        <p className="method-ai-note">
+          When Gemini is configured, briefings use a batched context-aware
+          sentiment pass to handle negation, framing, and new terms (like
+          tariffs or guidance shifts), while keeping the keyword lists above as
+          a transparent fallback.
+        </p>
       </section>
 
       <section className="method-disclosure">

@@ -1761,7 +1761,11 @@ function TickerDetailDrawer({
               </div>
               <div className="breakdown-list">
                 <BreakdownRow
-                  label="Headline tone"
+                  label={
+                    pick.scoreBreakdown.toneMethod === "gemini"
+                      ? "Headline tone (AI context)"
+                      : "Headline tone (keywords)"
+                  }
                   score={pick.scoreBreakdown.toneScore}
                   weight={Math.round(SCORING_WEIGHTS.tone * 100)}
                 />

@@ -230,3 +230,32 @@ test("computeSignalScore applies smoothed tone, relative momentum, and 0-100 cov
   assert.equal(strong.components.coverage, 100);
   assert.equal(strong.score, 81);
 });
+
+test("uses context-aware AI sentiment when provided (e.g. handles negation)", () => {
+  // Keyword matcher alone would treat "no growth" as positive because of "growth"
+  const negationArticles = [
+    article("ABC", "Analysts see no growth for ABC amid tariff headwinds"),
+  ];
+  const kwOnly = scoreCandidate("ABC", quote("ABC", 0), negationArticles, 0);
+  assert.ok(kwOnly);
+  assert.equal(kwOnly.newsTone, "positive");
+  assert.equal(kwOnly.scoreBreakdown?.toneMethod, "keywords");
+
+  const withAi = scoreCandidate("ABC", quote("ABC", 0), negationArticles, 0, {
+    ticker: "ABC",
+    sentimentScore: 28,
+    tone: "negative",
+    positiveDrivers: [],
+    riskDrivers: ["no growth forecast", "tariff headwinds"],
+    keyRiskHeadline: "Analysts see no growth for ABC amid tariff headwinds",
+  });
+  assert.ok(withAi);
+  assert.equal(withAi.newsTone, "negative");
+  assert.equal(withAi.scoreBreakdown?.toneMethod, "gemini");
+  assert.equal(withAi.scoreBreakdown?.toneScore, 28);
+  assert.ok(withAi.score < kwOnly.score);
+  assert.equal(
+    withAi.risks.some((r) => r.includes("tariff headwinds")),
+    true,
+  );
+});

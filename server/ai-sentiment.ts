@@ -1,0 +1,162 @@
+import { config, isAiConfigured } from "./config.js";
+import { clampScore } from "./methodology.js";
+import type { MarketNews, StockPick } from "./types.js";
+
+export interface AiHeadlineSentiment {
+  ticker: string;
+  sentimentScore: number; // 10..90 (50 neutral)
+  tone: StockPick["newsTone"];
+  positiveDrivers: string[];
+  riskDrivers: string[];
+  keyRiskHeadline: string | null;
+}
+
+const VALID_TONES = new Set<StockPick["newsTone"]>([
+  "positive",
+  "mixed",
+  "negative",
+  "neutral",
+]);
+
+function cleanStringList(value: unknown, max = 4): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, max);
+}
+
+/**
+ * Classifies headline sentiment contextually for all candidates in a single
+ * batched Gemini request. Handles negation, synonyms, and nuanced risk terms.
+ * Returns an empty Map if AI is unconfigured or fails (caller falls back to keywords).
+ */
+export async function analyzeHeadlineSentimentsWithGemini(
+  candidates: Array<{ ticker: string; articles: MarketNews[] }>,
+): Promise<Map<string, AiHeadlineSentiment>> {
+  const resultMap = new Map<string, AiHeadlineSentiment>();
+  if (!isAiConfigured || candidates.length === 0) return resultMap;
+
+  const payload = candidates.map((candidate) => ({
+    ticker: candidate.ticker,
+    headlines: candidate.articles.slice(0, 8).map((article) => ({
+      headline: article.headline.slice(0, 180),
+      summary: article.summary.slice(0, 180),
+    })),
+  }));
+
+  const systemInstruction = [
+    "You are a financial news sentiment classifier.",
+    "For each ticker, evaluate its recent headlines and summaries together using real reading comprehension.",
+    "Correctly handle negation (e.g. 'no growth expected' is negative), analyst framing, tariffs, legal risk, guidance cuts/raises, and synonyms.",
+    "Return ONLY valid JSON matching this exact structure:",
+    '{"results":[{"ticker":"AAPL","sentimentScore":65,"tone":"positive","positiveDrivers":["strong demand"],"riskDrivers":["tariff concerns"],"keyRiskHeadline":"exact headline or null"}]}',
+    "Rules:",
+    "- sentimentScore must be an integer from 10 (strongly negative) to 90 (strongly positive), with 50 neutral.",
+    "- tone must be one of: positive, mixed, negative, neutral.",
+    "- positiveDrivers and riskDrivers: up to 4 short factual phrases grounded ONLY in the given text.",
+    "- keyRiskHeadline: copy the single most concerning headline verbatim, or null if none.",
+  ].join("\n");
+
+  try {
+    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+    const response = await fetch(apiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: JSON.stringify(payload) }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 2048,
+          responseMimeType: "application/json",
+        },
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+
+    if (!response.ok) {
+      console.warn(
+        `Gemini sentiment request failed (HTTP ${response.status}); falling back to keyword tone.`,
+      );
+      return resultMap;
+    }
+
+    const body = (await response.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const rawText =
+      body.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text ?? "")
+        .join("")
+        .trim() ?? "";
+
+    if (!rawText) return resultMap;
+
+    const cleaned = rawText
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/```$/, "")
+      .trim();
+
+    const parsed = JSON.parse(cleaned) as {
+      results?: Array<{
+        ticker?: unknown;
+        sentimentScore?: unknown;
+        tone?: unknown;
+        positiveDrivers?: unknown;
+        riskDrivers?: unknown;
+        keyRiskHeadline?: unknown;
+      }>;
+    };
+
+    if (!Array.isArray(parsed?.results)) return resultMap;
+
+    for (const item of parsed.results) {
+      if (typeof item.ticker !== "string") continue;
+      const ticker = item.ticker.trim().toUpperCase();
+      if (typeof item.sentimentScore !== "number" || !Number.isFinite(item.sentimentScore)) {
+        continue;
+      }
+      const sentimentScore = Math.round(clampScore(item.sentimentScore, 10, 90));
+      const tone: StockPick["newsTone"] =
+        typeof item.tone === "string" &&
+        VALID_TONES.has(item.tone as StockPick["newsTone"])
+          ? (item.tone as StockPick["newsTone"])
+          : sentimentScore >= 58
+            ? "positive"
+            : sentimentScore <= 42
+              ? "negative"
+              : "mixed";
+
+      resultMap.set(ticker, {
+        ticker,
+        sentimentScore,
+        tone,
+        positiveDrivers: cleanStringList(item.positiveDrivers),
+        riskDrivers: cleanStringList(item.riskDrivers),
+        keyRiskHeadline:
+          typeof item.keyRiskHeadline === "string" &&
+          item.keyRiskHeadline.trim().length > 0
+            ? item.keyRiskHeadline.trim().slice(0, 140)
+            : null,
+      });
+    }
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Unknown AI sentiment error.";
+    console.warn(
+      `Gemini sentiment parsing failed (${message}); falling back to keyword tone.`,
+    );
+  }
+
+  return resultMap;
+}

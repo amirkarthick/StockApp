@@ -6,6 +6,7 @@ import {
   getBriefingId,
   saveBriefing,
 } from "./db.js";
+import { analyzeHeadlineSentimentsWithGemini } from "./ai-sentiment.js";
 import { getArticleKey, scoreAllCandidates } from "./analysis.js";
 import { articleMatchesTicker } from "./company-names.js";
 import { MAX_CANDIDATE_POOL, MAX_NEWS_AGE_HOURS, MAX_SHORTLIST_SIZE } from "./methodology.js";
@@ -169,10 +170,12 @@ async function buildBriefing(): Promise<DailyBriefing> {
   if (spyChange === undefined) {
     throw new Error("SPY benchmark is unavailable; daily stock ranking not generated.");
   }
+  const aiSentiments = await analyzeHeadlineSentimentsWithGemini(candidateInputs);
   const { picks: rawPicks, summaries } = scoreAllCandidates(
     candidateInputs,
     MAX_SHORTLIST_SIZE,
     spyChange,
+    aiSentiments,
   );
   const candleResults = await mapConcurrent(rawPicks, 5, (pick) =>
     getRecentCloses(pick.ticker, 14),
