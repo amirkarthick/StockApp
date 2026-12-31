@@ -222,7 +222,7 @@ input:focus-visible {
 }
 
 .profile strong,
-.profile span:not(.profile-menu) {
+.profile-copy span {
   display: block;
 }
 
