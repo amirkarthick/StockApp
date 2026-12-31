@@ -439,7 +439,7 @@ function App() {
             <span />
             <span />
           </span>
-          <span>marketbrief</span>
+          <span>Marketbrief</span>
         </a>
 
         <div className="workspace-label">BRIEFING</div>
