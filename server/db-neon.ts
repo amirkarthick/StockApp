@@ -554,7 +554,7 @@ export interface AiLogRow {
 }
 
 const AI_LOG_RETENTION_DAYS = 14;
-const AI_LOG_MAX_PREVIEW = 8_000;
+const AI_LOG_MAX_PREVIEW = 64_000;
 
 function truncatePreview(value: string): string {
   if (value.length <= AI_LOG_MAX_PREVIEW) return value;

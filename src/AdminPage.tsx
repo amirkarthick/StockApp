@@ -739,7 +739,7 @@ export function AdminPage() {
 
         <p className="ai-logs-note">
           Rolling 14-day audit window · API keys and subscriber emails are never
-          logged · Payloads capped at 8 KB each.
+          logged · Payloads capped at 64 KB each.
           {aiLogsSummary.totalTokens > 0
             ? ` Total tokens (14d): ${aiLogsSummary.totalTokens.toLocaleString()}.`
             : ""}
