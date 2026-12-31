@@ -70,6 +70,24 @@ const askLimiter = rateLimit({
   message: { error: "Question limit reached (15/hour). Try again later." },
 });
 
+const metricsLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many stock lookup requests. Try again shortly." },
+});
+
+// Prevent caching or Referer leakage on private subscriber token routes
+app.use(
+  ["/api/subscriptions/verify", "/api/subscriptions/alerts", "/api/subscriptions/unsubscribe"],
+  (_request, response, next) => {
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    next();
+  },
+);
+
 const ADMIN_COOKIE_NAME = "marketbrief_admin";
 const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -583,7 +601,7 @@ const earningsCalendarCache = new Map<
   }
 >();
 
-app.get("/api/stocks/metrics", async (request, response) => {
+app.get("/api/stocks/metrics", metricsLimiter, async (request, response) => {
   if (request.query.calendar === "1") {
     if (!isMarketConfigured) {
       response.status(503).json({ error: "Market data provider not configured." });
