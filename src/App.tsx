@@ -481,7 +481,42 @@ function App() {
             </p>
           </div>
           <div className="profile profile-static">
-            <div className="avatar">MB</div>
+            <div className="avatar" aria-hidden="true">
+              <svg
+                fill="none"
+                height="16"
+                viewBox="0 0 24 24"
+                width="16"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <rect
+                  fill="currentColor"
+                  fillOpacity="0.52"
+                  height="8"
+                  rx="1.5"
+                  width="3.6"
+                  x="4"
+                  y="12"
+                />
+                <rect
+                  fill="currentColor"
+                  fillOpacity="0.76"
+                  height="12"
+                  rx="1.5"
+                  width="3.6"
+                  x="10.2"
+                  y="8"
+                />
+                <rect
+                  fill="currentColor"
+                  height="16"
+                  rx="1.5"
+                  width="3.6"
+                  x="16.4"
+                  y="4"
+                />
+              </svg>
+            </div>
             <div className="profile-copy">
               <strong>Marketbrief</strong>
               <span>U.S. Equities · Top 10</span>
