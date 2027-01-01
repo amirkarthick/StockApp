@@ -175,6 +175,7 @@ export async function sendDailyBriefingEmail(
   briefing: DailyBriefing,
   unsubscribeToken: string,
   watchedTickers: string[] = [],
+  previousBriefing?: DailyBriefing | null,
 ): Promise<void> {
   const unsubscribeUrl = `${config.appBaseUrl}/api/subscriptions/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`;
   const alertsUrl = `${config.appBaseUrl}/api/subscriptions/alerts?token=${encodeURIComponent(unsubscribeToken)}`;
@@ -289,6 +290,13 @@ export async function sendDailyBriefingEmail(
     })
     .join("");
 
+  const previousPicksMap = new Map(
+    (previousBriefing?.picks ?? []).map((item) => [item.ticker, item]),
+  );
+  const hasPreviousBriefing = Boolean(
+    previousBriefing && previousBriefing.date !== briefing.date,
+  );
+
   const renderedPicks = briefing.picks
     .map((pick) => {
       const companyName = getCompanyName(pick.ticker);
@@ -300,6 +308,51 @@ export async function sendDailyBriefingEmail(
       const moveColor = pick.changePercent >= 0 ? "#286b4e" : "#a64f3e";
       const moveBg = pick.changePercent >= 0 ? "#eaf4ee" : "#f9eeeb";
       const accent = spread >= 0 ? "#2f765d" : "#c77b68";
+
+      const prevPick = hasPreviousBriefing
+        ? previousPicksMap.get(pick.ticker)
+        : undefined;
+      let rankBadgeHtml = "";
+      let scoreDeltaHtml = "";
+      let rankDeltaText = "";
+      if (hasPreviousBriefing) {
+        if (!prevPick) {
+          rankBadgeHtml = `<span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:#e8f2ec;color:#286b4e;font-size:10px;font-weight:700">New</span>`;
+          rankDeltaText = " (New)";
+        } else {
+          const rankDiff = prevPick.rank - pick.rank;
+          if (rankDiff > 0) {
+            rankBadgeHtml = `<span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:#e8f2ec;color:#286b4e;font-size:10px;font-weight:700">↑ ${rankDiff}</span>`;
+            rankDeltaText = ` (↑${rankDiff})`;
+          } else if (rankDiff < 0) {
+            rankBadgeHtml = `<span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:#f9eeeb;color:#a64f3e;font-size:10px;font-weight:700">↓ ${Math.abs(rankDiff)}</span>`;
+            rankDeltaText = ` (↓${Math.abs(rankDiff)})`;
+          }
+          const scoreDiff = pick.score - prevPick.score;
+          if (scoreDiff !== 0) {
+            const dColor = scoreDiff > 0 ? "#286b4e" : "#a64f3e";
+            scoreDeltaHtml = ` <span style="color:${dColor};font-weight:700">${scoreDiff > 0 ? `+${scoreDiff}` : scoreDiff}</span>`;
+          }
+        }
+      }
+
+      const sectorSpreadHtml =
+        pick.sectorEtf && pick.relativeToSectorPercent !== undefined
+          ? `<div style="margin-top:4px;font-size:10px;font-weight:700;color:${pick.relativeToSectorPercent >= 0 ? "#286b4e" : "#a64f3e"}">${pick.relativeToSectorPercent >= 0 ? "+" : ""}${pick.relativeToSectorPercent.toFixed(1)} pp vs ${escapeHtml(pick.sectorEtf)}</div>`
+          : "";
+
+      const thesisHtml = pick.thesis
+        ? `<div style="margin:10px 0 0;padding:10px 12px;border-radius:8px;background:#f4f8f5;border:1px solid #e3ebe5;font-size:12px;line-height:1.5;color:#2c3d34">${escapeHtml(pick.thesis)}</div>`
+        : "";
+
+      const quoteLabel = pick.priceAsOf
+        ? `Quote ${formatEtDateTime(pick.priceAsOf)}`
+        : "";
+
+      const reasons = pick.reasons.map((reason) =>
+        reason.replace(/; context-aware tone is /i, "; AI context-aware tone is "),
+      );
+
       const links = pick.articles
         .slice(0, 3)
         .map((article) => {
@@ -310,27 +363,33 @@ export async function sendDailyBriefingEmail(
         })
         .filter(Boolean)
         .join("");
+
       return `
         <div style="margin:0 0 14px;background:#ffffff;border:1px solid #e6ebe5;border-left:4px solid ${accent};border-radius:10px;padding:16px">
           <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
             <tr>
-              <td style="vertical-align:top">
+              <td style="vertical-align:top;padding-right:8px">
                 <span style="display:inline-block;background:#edf4ef;color:#2e6b4f;font-size:11px;font-weight:800;border-radius:6px;padding:3px 7px;margin-right:6px">#${pick.rank}</span>
                 <span style="font-size:16px;font-weight:800;color:#1b2824">${escapeHtml(pick.ticker)}</span>
                 ${companyName ? `<span style="font-size:12px;color:#68776e"> · ${escapeHtml(companyName)}</span>` : ""}
-                <div style="margin-top:4px;font-size:10px;font-weight:700;color:#7a887f;text-transform:uppercase;letter-spacing:0.6px">${escapeHtml(sector)}</div>
+                <span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:#f1f4f2;color:#5c6b62;font-size:10px;font-weight:600">${escapeHtml(sector)}</span>
+                ${rankBadgeHtml}
+                ${quoteLabel ? `<div style="margin-top:4px;font-size:10px;color:#7a887f">${escapeHtml(quoteLabel)}${rankDeltaText ? "" : ""}</div>` : ""}
               </td>
               <td style="vertical-align:top;text-align:right;white-space:nowrap">
                 <div style="font-size:15px;font-weight:800;color:#1b2824">$${pick.price.toFixed(2)}</div>
-                <span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;background:${moveBg};color:${moveColor};font-size:11px;font-weight:700">${formatPct(pick.changePercent)} · ${spread >= 0 ? "+" : ""}${spread.toFixed(1)} pp</span>
+                <span style="display:inline-block;margin-top:4px;padding:2px 8px;border-radius:999px;background:${moveBg};color:${moveColor};font-size:11px;font-weight:700">${formatPct(pick.changePercent)} · ${spread >= 0 ? "+" : ""}${spread.toFixed(1)} pp vs SPY</span>
+                ${sectorSpreadHtml}
               </td>
             </tr>
           </table>
 
+          ${thesisHtml}
+
           <div style="margin:12px 0;background:#f5f8f5;border-radius:6px;padding:8px 10px">
             <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">
               <tr>
-                <td style="font-size:11px;color:#6b7970;font-weight:600;width:110px">Signal ${pick.score}/100</td>
+                <td style="font-size:11px;color:#6b7970;font-weight:600;width:170px;white-space:nowrap">Research signal <strong style="color:#1b2824">${pick.score}/100</strong>${scoreDeltaHtml}</td>
                 <td style="padding-left:8px">
                   <div style="height:6px;background:#e3eae3;border-radius:999px;overflow:hidden">
                     <div style="height:6px;width:${Math.max(0, Math.min(100, pick.score))}%;background:#2f765d;border-radius:999px"></div>
@@ -342,10 +401,10 @@ export async function sendDailyBriefingEmail(
 
           <div style="font-size:12px;line-height:1.5;color:#415248">
             <strong style="color:#25382e">Why it ranked</strong>
-            <ul style="margin:4px 0 8px;padding-left:18px;color:#526359">${pick.reasons.map((reason) => `<li style="margin:0 0 3px">${escapeHtml(reason)}</li>`).join("")}</ul>
+            <ul style="margin:4px 0 8px;padding-left:18px;color:#526359">${reasons.map((reason) => `<li style="margin:0 0 3px">${escapeHtml(reason)}</li>`).join("")}</ul>
             <strong style="color:#7d4f2b">Risks to review</strong>
             <ul style="margin:4px 0 ${links ? "8px" : "0"};padding-left:18px;color:#805a46">${pick.risks.map((risk) => `<li style="margin:0 0 3px">${escapeHtml(risk)}</li>`).join("")}</ul>
-            ${links ? `<strong style="color:#25382e">Recent news</strong><ul style="margin:4px 0 0;padding-left:18px">${links}</ul>` : ""}
+            ${links ? `<strong style="color:#25382e">Recent news (${pick.articles.slice(0, 3).length})</strong><ul style="margin:4px 0 0;padding-left:18px">${links}</ul>` : ""}
           </div>
         </div>`;
     })
@@ -355,14 +414,19 @@ export async function sendDailyBriefingEmail(
     .map((pick) => {
       const companyName = getCompanyName(pick.ticker);
       const companyLabel = companyName ? ` — ${companyName}` : "";
-      return `${pick.rank}. ${pick.ticker}${companyLabel} ($${pick.price.toFixed(2)}, ${formatPct(pick.changePercent)}) — score ${pick.score}/100\n${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`;
+      const sectorLine =
+        pick.sectorEtf && pick.relativeToSectorPercent !== undefined
+          ? ` | ${pick.relativeToSectorPercent >= 0 ? "+" : ""}${pick.relativeToSectorPercent.toFixed(1)} pp vs ${pick.sectorEtf}`
+          : "";
+      const thesisLine = pick.thesis ? `${pick.thesis}\n` : "";
+      return `${pick.rank}. ${pick.ticker}${companyLabel} ($${pick.price.toFixed(2)}, ${formatPct(pick.changePercent)}${sectorLine}) — Research signal ${pick.score}/100\n${thesisLine}${pick.reasons.join("\n")}\nRisks: ${pick.risks.join(" ")}`;
     })
     .join("\n\n");
   const alertSuffix =
     watchlistMatches.length > 0
       ? ` (${watchlistMatches.length} watchlist alert${watchlistMatches.length === 1 ? "" : "s"})`
       : "";
-  const subject = `Marketbrief: ${briefing.picks.length} stock research ideas${alertSuffix} · ${briefing.date}`;
+  const subject = `Marketbrief: ${briefing.picks.length} ranked signals${alertSuffix} · ${briefing.date}`;
   const dataAsOfLabel = formatEtDateTime(briefing.dataAsOf);
 
   await sendEmail({
@@ -385,9 +449,9 @@ export async function sendDailyBriefingEmail(
       <div style="background:#f4f6f3;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1b2824">
         <div style="max-width:640px;margin:0 auto">
           <div style="background:#182720;border-radius:12px 12px 0 0;padding:22px 24px;color:#edf4ef">
-            <p style="margin:0 0 6px;color:#7fd0a9;font-size:11px;font-weight:700;letter-spacing:1.3px">MARKETBRIEF · ${escapeHtml(briefing.date)}</p>
-            <h1 style="margin:0 0 6px;font-size:22px;color:#ffffff;letter-spacing:-0.4px">Today&apos;s top ${briefing.picks.length} research ideas</h1>
-            <p style="margin:0;color:#b8c8be;font-size:12px">Data as of ${escapeHtml(dataAsOfLabel)} · Transparent AI-assisted U.S. equities screen</p>
+            <p style="margin:0 0 6px;color:#7fd0a9;font-size:11px;font-weight:700;letter-spacing:1.3px">MARKETBRIEF · DAILY SCREEN · ${escapeHtml(briefing.date)}</p>
+            <h1 style="margin:0 0 6px;font-size:22px;color:#ffffff;letter-spacing:-0.4px">Today&apos;s top ${briefing.picks.length} ranked signals</h1>
+            <p style="margin:0;color:#b8c8be;font-size:12px">Data as of ${escapeHtml(dataAsOfLabel)} · AI-powered investment research — without the black box</p>
           </div>
 
           <div style="background:#ffffff;border:1px solid #e6ebe5;border-top:0;padding:16px 20px;margin-bottom:14px;border-radius:0 0 12px 12px">

@@ -4,6 +4,7 @@ import {
   finishDelivery,
   getActiveSubscribers,
   getBriefingId,
+  getRecentBriefings,
   saveBriefing,
 } from "./db.js";
 import { analyzeHeadlineSentimentsWithGemini } from "./ai-sentiment.js";
@@ -281,6 +282,10 @@ async function deliverBriefing(briefing: DailyBriefing): Promise<{
     throw new Error("Saved briefing could not be found for email delivery.");
   }
 
+  const recent = await getRecentBriefings(5).catch(() => []);
+  const previousBriefing =
+    recent.find((item) => item.date < briefing.date) ?? null;
+
   let sent = 0;
   let failed = 0;
   for (const subscriber of await getActiveSubscribers()) {
@@ -291,6 +296,7 @@ async function deliverBriefing(briefing: DailyBriefing): Promise<{
         briefing,
         subscriber.unsubscribe_token_hash,
         subscriber.watchedTickers,
+        previousBriefing,
       );
       await finishDelivery(briefingId, subscriber.id);
       sent += 1;
