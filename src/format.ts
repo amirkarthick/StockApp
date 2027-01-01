@@ -56,12 +56,83 @@ export function formatEtDate(value: string | undefined | null): string {
   }).format(date);
 }
 
+function formatYmd(year: number, monthIndex: number, day: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function observedHoliday(year: number, monthIndex: number, day: number): string {
+  const d = new Date(Date.UTC(year, monthIndex, day));
+  const dow = d.getUTCDay();
+  if (dow === 6) d.setUTCDate(d.getUTCDate() - 1); // Saturday -> Friday
+  else if (dow === 0) d.setUTCDate(d.getUTCDate() + 1); // Sunday -> Monday
+  return formatYmd(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+function nthWeekday(
+  year: number,
+  monthIndex: number,
+  weekday: number,
+  n: number,
+): string {
+  const first = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
+  const offset = (weekday - first + 7) % 7;
+  return formatYmd(year, monthIndex, 1 + offset + (n - 1) * 7);
+}
+
+function lastWeekday(year: number, monthIndex: number, weekday: number): string {
+  const lastDate = new Date(Date.UTC(year, monthIndex + 1, 0));
+  const diff = (lastDate.getUTCDay() - weekday + 7) % 7;
+  lastDate.setUTCDate(lastDate.getUTCDate() - diff);
+  return formatYmd(lastDate.getUTCFullYear(), lastDate.getUTCMonth(), lastDate.getUTCDate());
+}
+
+function goodFriday(year: number): string {
+  // Anonymous Gregorian algorithm for Easter Sunday, minus 2 days
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31) - 1;
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  const easter = new Date(Date.UTC(year, month, day));
+  easter.setUTCDate(easter.getUTCDate() - 2);
+  return formatYmd(easter.getUTCFullYear(), easter.getUTCMonth(), easter.getUTCDate());
+}
+
+function isUsMarketHoliday(ymd: string, year: number): boolean {
+  const holidays = new Set([
+    observedHoliday(year, 0, 1), // New Year's Day
+    observedHoliday(year + 1, 0, 1), // New Year's Day (if observed Dec 31)
+    nthWeekday(year, 0, 1, 3), // MLK Jr. Day
+    nthWeekday(year, 1, 1, 3), // Presidents' Day
+    goodFriday(year), // Good Friday
+    lastWeekday(year, 4, 1), // Memorial Day
+    observedHoliday(year, 5, 19), // Juneteenth
+    observedHoliday(year, 6, 4), // Independence Day
+    nthWeekday(year, 8, 1, 1), // Labor Day
+    nthWeekday(year, 10, 4, 4), // Thanksgiving Day
+    observedHoliday(year, 11, 25), // Christmas Day
+  ]);
+  return holidays.has(ymd);
+}
+
 export function getMarketStatus(now = new Date()): {
   label: string;
   isOpen: boolean;
 } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: ET_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
@@ -69,6 +140,10 @@ export function getMarketStatus(now = new Date()): {
   }).formatToParts(now);
 
   const map = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const year = Number(map.year ?? "0");
+  const month = map.month ?? "01";
+  const day = map.day ?? "01";
+  const ymd = `${year}-${month}-${day}`;
   const weekday = map.weekday ?? "";
   const isWeekend = weekday === "Sat" || weekday === "Sun";
   const hour = Number(map.hour ?? "0");
@@ -77,6 +152,9 @@ export function getMarketStatus(now = new Date()): {
 
   if (isWeekend) {
     return { label: "Market closed", isOpen: false };
+  }
+  if (year > 0 && isUsMarketHoliday(ymd, year)) {
+    return { label: "Market closed · Holiday", isOpen: false };
   }
   if (minutesOfDay >= 9 * 60 + 30 && minutesOfDay < 16 * 60) {
     return { label: "Market open", isOpen: true };
