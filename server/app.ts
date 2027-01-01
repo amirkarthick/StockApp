@@ -34,7 +34,7 @@ import {
   isEmailConfigured,
   isMarketConfigured,
 } from "./config.js";
-import { formatScheduleLabel } from "./methodology.js";
+import { formatScheduleLabel, getMarketClosedReason } from "./methodology.js";
 import { sendDailyBriefingEmail, sendVerificationEmail } from "./mail.js";
 import { getStockResearchMetrics } from "./providers/finnhub.js";
 import { runDailyBriefing } from "./jobs.js";
@@ -1130,6 +1130,18 @@ app.get("/api/cron/daily", async (request, response) => {
     : "";
   if (!config.cronSecret || !safeEqual(suppliedKey, config.cronSecret)) {
     response.status(404).json({ error: "Not found." });
+    return;
+  }
+  const closedReason = getMarketClosedReason(new Date(), config.scheduleTimeZone);
+  if (closedReason) {
+    console.info(`Scheduled briefing skipped: U.S. market closed (${closedReason}).`);
+    response.json({
+      skipped: true,
+      reason:
+        closedReason === "holiday"
+          ? "U.S. market holiday"
+          : "Weekend (market closed)",
+    });
     return;
   }
   try {
